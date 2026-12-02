@@ -2,11 +2,11 @@
   <div class="card-pay-page">
 
     <!-- 卡片信息 -->
-    <div class="card-info" :class="cardType">
-      <div class="card-badge">{{ cardType === 'lifetime' ? '✨ 终身卡' : '🌙 月卡' }}</div>
+    <div class="card-info" :class="cardConfig.cardType">
+      <div class="card-badge">{{ cardConfig.productName }}</div>
       <div class="card-price">¥ {{ cardConfig.price }}</div>
       <div class="card-perday">每天 {{ cardConfig.dailyCoins }} 平台币</div>
-      <div class="card-duration">{{ cardType === 'lifetime' ? '永久有效' : '有效期 30 天' }}</div>
+      <div class="card-duration">{{ durationLabel }}</div>
     </div>
 
     <!-- 支付方式选择 -->
@@ -38,7 +38,7 @@
     <div class="order-summary">
       <div class="summary-row">
         <span>商品</span>
-        <span>{{ cardType === 'lifetime' ? '终身卡' : '月卡' }}</span>
+        <span>{{ cardConfig.productName }}</span>
       </div>
       <div class="summary-row">
         <span>权益</span>
@@ -46,7 +46,7 @@
       </div>
       <div class="summary-row">
         <span>有效期</span>
-        <span>{{ cardType === 'lifetime' ? '永久' : '30天' }}</span>
+        <span>{{ durationLabel }}</span>
       </div>
       <div class="summary-row total">
         <span>应付金额</span>
@@ -65,7 +65,7 @@
       <template v-else>立即支付 ¥{{ cardConfig.price }}</template>
     </button>
 
-    <p class="pay-hint">支付成功后月卡即时生效，可在权益中心领取每日平台币</p>
+    <p class="pay-hint">支付成功后{{ cardConfig.productName }}即时生效，可在权益中心领取每日平台币</p>
 
   </div>
 </template>
@@ -74,6 +74,7 @@
 import { ref, computed, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/auth';
+import { getCardProductByType } from '@quantum/shared/server/utils/cardProduct';
 import { useTips } from '@/composables/useTips';
 
 definePageMeta({ middleware: 'auth', layout: 'user' });
@@ -83,14 +84,8 @@ const router = useRouter();
 const authStore = useAuthStore();
 const tips = useTips();
 
-const cardType = computed(() => route.query.type === 'lifetime' ? 'lifetime' : 'monthly');
-
-// 卡片配置
-const CARD_CONFIG = {
-  monthly:  { price: 328, dailyCoins: 648, productName: '月卡' },
-  lifetime: { price: 980, dailyCoins: 500, productName: '终身卡' },
-};
-const cardConfig = computed(() => CARD_CONFIG[cardType.value]);
+const cardConfig = computed(() => getCardProductByType(route.query.type) ?? getCardProductByType('monthly'));
+const durationLabel = computed(() => cardConfig.value.days === null ? '永久有效' : `有效期 ${cardConfig.value.days} 天`);
 
 // 支付方式
 const methods   = ref([]);
@@ -139,7 +134,7 @@ const doPay = async () => {
       f: userInfo.username,              // 用户名
       p: String(cfg.price),             // 固定金额
       j: userInfo.game_code || 'hzwqh', // 游戏ID
-      k: cfg.productName,               // 商品名称（月卡/终身卡）—— 回调激活关键字
+      k: cfg.productName,               // 商品名称由服务端核对
       l: `购买${cfg.productName}，每天${cfg.dailyCoins}平台币`, // 描述
       y: transactionId,
       h: '1',
@@ -169,7 +164,7 @@ const doPay = async () => {
       tips.error(res.msg || '支付失败，请重试');
     }
   } catch (err) {
-    console.error('月卡支付失败:', err);
+    console.error('权益卡支付失败:', err);
     tips.error('支付失败，请稍后重试');
   } finally {
     paying.value = false;
@@ -211,6 +206,9 @@ onMounted(async () => {
   width: 180px; height: 180px;
   border-radius: 50%;
   background: radial-gradient(circle, rgba(255,255,255,0.15), transparent 70%);
+}
+.card-info.weekly {
+  background: linear-gradient(135deg, #0f766e, #115e59);
 }
 .card-info.monthly {
   background: linear-gradient(135deg, #7c3aed 0%, #4c1d95 100%);

@@ -1,3 +1,4 @@
+import type { CardType } from '@quantum/shared/server/utils/cardProduct';
 import { pool, sql } from '../db';
 import { readCardEntitlementState } from '@quantum/shared/server/utils/cardEntitlements';
 
@@ -18,7 +19,7 @@ export function getBeijingDatetime(): string {
 export interface MonthlyCard {
     id: number;
     user_id: number;
-    card_type: 'monthly' | 'lifetime';
+    card_type: CardType;
     daily_coins: number;
     start_date: string;
     expire_date: string | null;

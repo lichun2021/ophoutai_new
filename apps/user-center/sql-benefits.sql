@@ -7,7 +7,7 @@
 CREATE TABLE IF NOT EXISTS MonthlyCards (
     id              INT AUTO_INCREMENT PRIMARY KEY,
     user_id         INT NOT NULL COMMENT '用户ID',
-    card_type       ENUM('monthly','lifetime') NOT NULL COMMENT 'monthly=月卡 lifetime=终身卡',
+    card_type       ENUM('monthly','lifetime','weekly') NOT NULL COMMENT 'monthly=月卡 lifetime=终身卡 weekly=周卡',
     daily_coins     INT NOT NULL COMMENT '每日发放平台币数量',
     start_date      DATE NOT NULL COMMENT '生效日期（购买当天）',
     expire_date     DATE NULL COMMENT '到期日期，NULL=永久（终身卡）',

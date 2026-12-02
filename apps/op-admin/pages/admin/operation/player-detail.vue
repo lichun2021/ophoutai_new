@@ -131,7 +131,7 @@
               </div>
             </div>
             <div class="summary-item" style="grid-column: 1 / -1">
-              <span class="label">月卡 / 终身卡</span>
+              <span class="label">权益卡</span>
               <div class="value flex items-center gap-2 flex-wrap">
                 <template v-if="playerCards.length > 0">
                   <UBadge
@@ -140,7 +140,7 @@
                     :color="card.card_type === 'lifetime' ? 'purple' : 'blue'"
                     variant="subtle"
                   >
-                    {{ card.card_type === 'lifetime' ? '终身卡' : '月卡' }}
+                    {{ getCardProductByType(card.card_type)?.productName }}
                     · {{ card.daily_coins }}币/天
                     <span v-if="card.expire_date">· 至{{ card.expire_date }}</span>
                     <span v-else>· 永久</span>
@@ -148,7 +148,7 @@
                   <span v-if="playerCards.filter(c => c.is_active).length === 0" class="text-gray-400 italic text-sm">无有效卡</span>
                 </template>
                 <span v-else-if="cardsLoading" class="text-gray-400 text-sm">加载中...</span>
-                <span v-else class="text-gray-400 italic text-sm">暂无月卡</span>
+                <span v-else class="text-gray-400 italic text-sm">暂无权益卡</span>
                 <UButton
                   size="xs"
                   color="violet"
@@ -340,7 +340,7 @@
       <UCard class="mt-6">
         <template #header>
           <div class="flex items-center justify-between">
-            <h3 class="text-lg font-semibold text-gray-900">月卡 / 终身卡记录</h3>
+            <h3 class="text-lg font-semibold text-gray-900">权益卡记录</h3>
             <UButton
               size="sm"
               color="violet"
@@ -353,7 +353,7 @@
         </template>
 
         <div v-if="cardsLoading" class="py-8 text-center text-gray-400">加载中...</div>
-        <div v-else-if="playerCards.length === 0" class="py-8 text-center text-gray-400">暂无月卡记录</div>
+        <div v-else-if="playerCards.length === 0" class="py-8 text-center text-gray-400">暂无权益卡记录</div>
         <div v-else class="overflow-auto">
           <table class="w-full table-auto text-sm">
             <thead class="bg-gray-50 text-gray-600 uppercase text-xs tracking-wide">
@@ -373,7 +373,7 @@
                 <td class="px-3 py-2 text-gray-500">{{ card.id }}</td>
                 <td class="px-3 py-2">
                   <UBadge :color="card.card_type === 'lifetime' ? 'purple' : 'blue'" variant="subtle">
-                    {{ card.card_type === 'lifetime' ? '终身卡' : '月卡' }}
+                    {{ getCardProductByType(card.card_type)?.productName }}
                   </UBadge>
                 </td>
                 <td class="px-3 py-2 text-right font-semibold text-indigo-600">{{ card.daily_coins }} 币</td>
@@ -658,7 +658,7 @@
     <UCard>
       <template #header>
         <h3 class="text-lg font-semibold text-gray-900">
-          编辑{{ editCardTarget?.card_type === 'lifetime' ? '终身卡' : '月卡' }}（ID: {{ editCardTarget?.id }}）
+          编辑{{ getCardProductByType(editCardTarget?.card_type)?.productName }}（ID: {{ editCardTarget?.id }}）
         </h3>
       </template>
 
@@ -677,7 +677,7 @@
         <UFormGroup label="开始日期" required>
           <UInput v-model="editCardStartDate" type="date" />
         </UFormGroup>
-        <UFormGroup v-if="editCardTarget?.card_type === 'monthly'" label="到期日期" required>
+        <UFormGroup v-if="editCardTarget?.card_type !== 'lifetime'" label="到期日期" required>
           <UInput v-model="editCardExpireDate" type="date" :min="editCardStartDate" />
           <template #hint>
             <span class="text-gray-400 text-xs">直接调整到期日期，即时生效（延长或缩短均可）</span>
@@ -712,6 +712,7 @@
 </template>
 
 <script setup>
+import { getCardProductByType } from '@quantum/shared/server/utils/cardProduct';
 import { ref } from 'vue'
 import { useToast } from '#imports'
 
@@ -875,7 +876,7 @@ const submitActivateCard = async () => {
 
 const handleDeactivateCard = async (card) => {
   if (deactivatingCardId.value) return
-  if (!confirm(`确认停用这张${card.card_type === 'lifetime' ? '终身卡' : '月卡'}（ID: ${card.id}）？`)) return
+  if (!confirm(`确认停用这张${getCardProductByType(card.card_type)?.productName}（ID: ${card.id}）？`)) return
 
   try {
     deactivatingCardId.value = card.id
@@ -887,7 +888,7 @@ const handleDeactivateCard = async (card) => {
       }
     })
     if (response?.success) {
-      toast.add({ title: '月卡已停用', color: 'green' })
+      toast.add({ title: '权益卡已停用', color: 'green' })
       await loadPlayerCards(result.value.user.id)
     } else {
       throw new Error(response?.message || '停用失败')
@@ -923,10 +924,10 @@ const submitEditCard = async () => {
     toast.add({ title: '请填写开始日期', color: 'red' })
     return
   }
-  const isMonthly = editCardTarget.value.card_type === 'monthly'
-  if (isMonthly) {
+  const hasExpiry = editCardTarget.value.card_type !== 'lifetime'
+  if (hasExpiry) {
     if (!editCardExpireDate.value) {
-      toast.add({ title: '月卡需要填写到期日期', color: 'red' })
+      toast.add({ title: '限时卡需要填写到期日期', color: 'red' })
       return
     }
     if (editCardExpireDate.value < editCardStartDate.value) {
@@ -942,7 +943,7 @@ const submitEditCard = async () => {
       user_id: result.value.user.id,
       daily_coins: editCardCoins.value,
       start_date: editCardStartDate.value,
-      expire_date: isMonthly ? editCardExpireDate.value : null,
+      expire_date: hasExpiry ? editCardExpireDate.value : null,
     }
     const response = await $fetch('/api/admin/player/cards/update', {
       method: 'POST',

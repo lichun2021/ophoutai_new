@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { getCardProduct } from './cardProduct';
+import { getCardProduct, getCardProductByType, type CardType } from './cardProduct';
 import { toPaymentMinorUnits } from './giftPaymentAmount';
 
 type CardConnection = {
@@ -14,7 +14,7 @@ type CardPool = { getConnection(): Promise<CardConnection> };
 export type EntitlementCard = {
     id: number;
     user_id: number;
-    card_type: 'monthly' | 'lifetime';
+    card_type: CardType;
     daily_coins: number;
     start_date: string;
     expire_date: string | null;
@@ -37,7 +37,7 @@ async function lockUser(connection: CardConnection, userId: number) {
     return users[0];
 }
 
-// Keep distinct paid monthly periods, while making their remaining days run in sequence.
+// Keep distinct paid periods of the same type, while making their remaining days run in sequence.
 async function readCardSchedule(connection: CardConnection, userId: number, today: string): Promise<EntitlementCard[]> {
     const [rows] = await connection.query(
         `SELECT * FROM MonthlyCards WHERE user_id = ? AND is_active = 1
@@ -54,23 +54,25 @@ async function readCardSchedule(connection: CardConnection, userId: number, toda
         if (row.transaction_id) transactions.add(row.transaction_id);
         cards.push({ ...row, daily_coins: row.card_type === 'monthly' ? 648 : Number(row.daily_coins) });
     }
-    const monthlyCards = cards.filter(card => card.card_type === 'monthly');
-    if (monthlyCards.some(card => card.expire_date === null)) return cards;
+    for (const cardType of ['weekly', 'monthly'] as const) {
+        const periods = cards.filter(card => card.card_type === cardType);
+        if (periods.some(card => card.expire_date === null)) continue;
 
-    let nextStart = today;
-    for (const card of monthlyCards) {
-        const remainingStart = card.start_date > today ? card.start_date : today;
-        const days = Math.round((Date.parse(`${card.expire_date}T00:00:00Z`) - Date.parse(`${remainingStart}T00:00:00Z`)) / 86400_000) + 1;
-        if (!Number.isSafeInteger(days) || days <= 0) throw new Error('月卡有效期异常，需人工核对');
-        const start = remainingStart > nextStart ? remainingStart : nextStart;
-        const end = addDays(start, days - 1);
-        const storedStart = start === remainingStart ? card.start_date : start;
-        if (storedStart !== card.start_date || end !== card.expire_date) {
-            await connection.query('UPDATE MonthlyCards SET start_date = ?, expire_date = ? WHERE id = ?', [storedStart, end, card.id]);
-            card.start_date = storedStart;
-            card.expire_date = end;
+        let nextStart = today;
+        for (const card of periods) {
+            const remainingStart = card.start_date > today ? card.start_date : today;
+            const days = Math.round((Date.parse(`${card.expire_date}T00:00:00Z`) - Date.parse(`${remainingStart}T00:00:00Z`)) / 86400_000) + 1;
+            if (!Number.isSafeInteger(days) || days <= 0) throw new Error('权益卡有效期异常，需人工核对');
+            const start = remainingStart > nextStart ? remainingStart : nextStart;
+            const end = addDays(start, days - 1);
+            const storedStart = start === remainingStart ? card.start_date : start;
+            if (storedStart !== card.start_date || end !== card.expire_date) {
+                await connection.query('UPDATE MonthlyCards SET start_date = ?, expire_date = ? WHERE id = ?', [storedStart, end, card.id]);
+                card.start_date = storedStart;
+                card.expire_date = end;
+            }
+            nextStart = addDays(end, 1);
         }
-        nextStart = addDays(end, 1);
     }
     return cards;
 }
@@ -127,9 +129,9 @@ export async function activatePaidCard(pool: CardPool, input: { transactionId: s
         const cards = await readCardSchedule(connection, order.user_id, today);
         const sameType = cards.filter(card => card.card_type === product.cardType);
         const review = (product.cardType === 'lifetime' && sameType.length > 0)
-            || (product.cardType === 'monthly' && sameType.some(card => card.expire_date === null));
+            || (product.days !== null && sameType.some(card => card.expire_date === null));
         let start = today;
-        if (product.cardType === 'monthly' && !review) {
+        if (product.days !== null && !review) {
             const latest = sameType.reduce((date, card) => card.expire_date! > date ? card.expire_date! : date, '');
             if (latest >= today) start = addDays(latest, 1);
         }
@@ -139,7 +141,7 @@ export async function activatePaidCard(pool: CardPool, input: { transactionId: s
              VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
             [order.user_id, product.cardType, product.dailyCoins, start, expire, review ? 0 : 1, product.price, input.transactionId],
         );
-        const message = review ? `CARD_REVIEW_${product.cardType === 'lifetime' ? 'DUPLICATE_LIFETIME' : 'MONTHLY_DATES'}` : 'CARD_ACTIVE';
+        const message = review ? `CARD_REVIEW_${product.cardType === 'lifetime' ? 'DUPLICATE_LIFETIME' : product.cardType.toUpperCase() + '_DATES'}` : 'CARD_ACTIVE';
         await connection.query(
             `UPDATE PaymentRecords SET payment_status = 3, callback_at = COALESCE(callback_at, ?), notify_at = ?, msg = ?
              WHERE transaction_id = ?`,
@@ -163,9 +165,9 @@ export async function readCardEntitlementState(pool: CardPool, userId: number) {
         const today = getCardBeijingDate();
         const scheduled = await readCardSchedule(connection, userId, today);
         const cards = currentCards(scheduled, today).map(card => {
-            if (card.card_type !== 'monthly' || card.expire_date === null) return card;
+            if (card.expire_date === null) return card;
             let end = card.expire_date;
-            for (const next of scheduled.filter(candidate => candidate.card_type === 'monthly' && candidate.expire_date !== null)) {
+            for (const next of scheduled.filter(candidate => candidate.card_type === card.card_type && candidate.expire_date !== null)) {
                 if (next.start_date <= addDays(end, 1) && next.expire_date! > end) end = next.expire_date!;
             }
             return { ...card, expire_date: end };
@@ -203,7 +205,7 @@ export async function claimCardDailyCoins(pool: CardPool, userId: number) {
         const unclaimed = cards.filter(card => !claimed.has(card.card_type));
         if (!unclaimed.length) {
             await connection.commit();
-            return { code: 400, message: cards.length ? '今日月卡权益已领取' : '您没有有效的月卡' };
+            return { code: 400, message: cards.length ? '今日权益已领取' : '您没有有效的权益卡' };
         }
         if (unclaimed.some(card => !Number.isSafeInteger(card.daily_coins) || card.daily_coins < 0)) {
             throw new Error('卡每日权益金额异常，需人工核对');
@@ -220,7 +222,7 @@ export async function claimCardDailyCoins(pool: CardPool, userId: number) {
             );
         }
         await connection.query('UPDATE Users SET platform_coins = COALESCE(platform_coins, 0) + ? WHERE id = ?', [coins, userId]);
-        const names = unclaimed.map(card => card.card_type === 'monthly' ? '月卡' : '终身卡').join('+');
+        const names = unclaimed.map(card => getCardProductByType(card.card_type)!.productName).join('+');
         await connection.query(
             `INSERT INTO PaymentRecords
              (user_id, sub_user_id, role_id, transaction_id, wuid, payment_way, payment_id, world_id,

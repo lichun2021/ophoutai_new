@@ -10,87 +10,43 @@
       </div>
     </div>
 
-    <!-- ====== 月卡区块 ====== -->
+    <!-- 权益卡 -->
     <div class="section-card">
       <div class="section-head">
         <span class="section-icon">🃏</span>
-        <h3 class="section-title">月卡权益</h3>
+        <h3 class="section-title">每日领币权益</h3>
       </div>
 
-      <!-- 始终并列 2 张卡 -->
       <div class="card-list">
-
-        <!-- 月卡 -->
-        <div class="mc-card" :class="monthlyCard ? 'monthly active-card' : 'monthly inactive-card'">
+        <div v-for="{ product, card } in benefitCards" :key="product.cardType"
+             class="mc-card" :class="[product.cardType, card ? 'active-card' : 'inactive-card']">
           <div class="mc-card-top">
-            <div class="mc-card-badge">🌙 月卡</div>
-            <div v-if="monthlyCard" class="mc-status-tag on">已开通</div>
-            <div v-else class="mc-status-tag off">未开通</div>
+            <div class="mc-card-badge">{{ cardIcons[product.cardType] }} {{ product.productName }}</div>
+            <div class="mc-status-tag" :class="card ? 'on' : 'off'">{{ card ? '已开通' : '未开通' }}</div>
           </div>
-          <div class="mc-card-coins" v-if="monthlyCard">
-            <span class="coin-num">{{ monthlyCard.daily_coins }}</span>
-            <span class="coin-unit">平台币/天</span>
-          </div>
-          <div class="mc-card-coins inactive" v-else>
-            <span class="coin-num">648</span>
+          <div class="mc-card-coins" :class="{ inactive: !card }">
+            <span class="coin-num">{{ card?.daily_coins ?? product.dailyCoins }}</span>
             <span class="coin-unit">平台币/天</span>
           </div>
           <div class="mc-card-meta">
-            <template v-if="monthlyCard">
-              <span class="mc-expire">
-                到期：{{ monthlyCard.expire_date }}
-                <span v-if="getDaysLeft(monthlyCard.expire_date) <= 3" class="expire-warn">（即将到期）</span>
-              </span>
-            </template>
-            <span v-else class="mc-expire dim">30 天有效</span>
+            <span v-if="card?.expire_date" class="mc-expire">
+              到期：{{ card.expire_date }}
+              <span v-if="getDaysLeft(card.expire_date) <= 3" class="expire-warn">（即将到期）</span>
+            </span>
+            <span v-else class="mc-expire" :class="{ dim: !card }">
+              {{ product.days === null || card ? '永久有效' : product.days + ' 天有效' }}
+            </span>
           </div>
-          <button
-            v-if="monthlyCard"
-            class="card-claim-btn"
-            :class="{ claimed: isCardClaimed(monthlyCard), loading: cardClaiming }"
-            :disabled="isCardClaimed(monthlyCard) || cardClaiming"
-            @click="claimCard"
-          >
-            <template v-if="isCardClaimed(monthlyCard)">✅ 今日已领取</template>
+          <button v-if="card" class="card-claim-btn"
+                  :class="{ gold: product.cardType === 'lifetime', claimed: isCardClaimed(card), loading: cardClaiming }"
+                  :disabled="isCardClaimed(card) || cardClaiming" @click="claimCard">
+            <template v-if="isCardClaimed(card)">✅ 今日已领取</template>
             <template v-else-if="cardClaiming">领取中...</template>
-            <template v-else>领取 {{ monthlyCard.daily_coins }} 平台币</template>
+            <template v-else>领取 {{ unclaimedCoins }} 平台币</template>
           </button>
-          <button v-else class="card-claim-btn buy" @click="purchaseCard('monthly')">立即购买</button>
+          <button v-else class="card-claim-btn buy" :class="{ gold: product.cardType === 'lifetime' }"
+                  @click="purchaseCard(product.cardType)">¥{{ product.price }} 立即购买</button>
         </div>
-
-        <!-- 终身卡 -->
-        <div class="mc-card" :class="lifetimeCard ? 'lifetime active-card' : 'lifetime inactive-card'">
-          <div class="mc-card-top">
-            <div class="mc-card-badge">✨ 终身卡</div>
-            <div v-if="lifetimeCard" class="mc-status-tag on">已开通</div>
-            <div v-else class="mc-status-tag off">未开通</div>
-          </div>
-          <div class="mc-card-coins" v-if="lifetimeCard">
-            <span class="coin-num">{{ lifetimeCard.daily_coins }}</span>
-            <span class="coin-unit">平台币/天</span>
-          </div>
-          <div class="mc-card-coins inactive" v-else>
-            <span class="coin-num">500</span>
-            <span class="coin-unit">平台币/天</span>
-          </div>
-          <div class="mc-card-meta">
-            <span v-if="lifetimeCard" class="mc-expire lifetime">永久有效</span>
-            <span v-else class="mc-expire dim">永久有效</span>
-          </div>
-          <button
-            v-if="lifetimeCard"
-            class="card-claim-btn gold"
-            :class="{ claimed: isCardClaimed(lifetimeCard), loading: cardClaiming }"
-            :disabled="isCardClaimed(lifetimeCard) || cardClaiming"
-            @click="claimCard"
-          >
-            <template v-if="isCardClaimed(lifetimeCard)">✅ 今日已领取</template>
-            <template v-else-if="cardClaiming">领取中...</template>
-            <template v-else>领取 {{ lifetimeCard.daily_coins }} 平台币</template>
-          </button>
-          <button v-else class="card-claim-btn buy gold" @click="purchaseCard('lifetime')">立即购买</button>
-        </div>
-
       </div>
 
       <!-- 本月领取日历（有任意卡时显示） -->
@@ -136,6 +92,7 @@
 import { ref, computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/auth';
+import { cardProducts } from '@quantum/shared/server/utils/cardProduct';
 import { useTips } from '@/composables/useTips';
 
 definePageMeta({ middleware: 'auth', layout: 'user' });
@@ -163,13 +120,12 @@ const rewardPopup = ref({
   newBalance: 0,
 });
 
-// ─── 月卡快捷访问器 ───
-const monthlyCard = computed(() =>
-  cardStatus.value.cards.find(c => c.card_type === 'monthly') ?? null
-);
-const lifetimeCard = computed(() =>
-  cardStatus.value.cards.find(c => c.card_type === 'lifetime') ?? null
-);
+const cardIcons = { weekly: '📅', monthly: '🌙', lifetime: '✨' };
+const benefitCards = computed(() => cardProducts.map(product => ({
+  product,
+  card: cardStatus.value.cards.find(card => card.card_type === product.cardType),
+})));
+const unclaimedCoins = computed(() => cardStatus.value.unclaimedCards.reduce((sum, card) => sum + card.daily_coins, 0));
 
 // 某张卡今天是否已领取
 const isCardClaimed = (card) => {
@@ -233,7 +189,7 @@ const claimCard = async () => {
       }
       rewardPopup.value = {
         show: true,
-        title: '月卡权益领取成功！',
+        title: '每日权益领取成功！',
         coins: res.data.coins_claimed,
         newBalance: res.data.new_balance,
       };
@@ -304,7 +260,9 @@ onMounted(async () => {
 
 /* ── 月卡卡片布局 ── */
 .card-list {
-  display: flex; gap: 12px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 176px), 1fr));
+  gap: 12px;
   margin-bottom: 18px;
 }
 .mc-card {
@@ -315,6 +273,15 @@ onMounted(async () => {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+.mc-card.weekly.active-card {
+  background: linear-gradient(135deg, #0f766e, #115e59);
+  color: #fff;
+}
+.mc-card.weekly.inactive-card {
+  background: rgba(15,118,110,0.06);
+  border: 2px dashed rgba(15,118,110,0.3);
+  color: var(--on-surface-variant);
 }
 /* 有效状态 */
 .mc-card.monthly.active-card {
