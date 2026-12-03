@@ -1,0 +1,1 @@
+export const MONTHLY_CARD_DAILY_COINS = 648;

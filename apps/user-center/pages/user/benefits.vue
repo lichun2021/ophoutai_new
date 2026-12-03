@@ -32,7 +32,7 @@
             <span class="coin-unit">平台币/天</span>
           </div>
           <div class="mc-card-coins inactive" v-else>
-            <span class="coin-num">328</span>
+            <span class="coin-num">{{ MONTHLY_CARD_DAILY_COINS }}</span>
             <span class="coin-unit">平台币/天</span>
           </div>
           <div class="mc-card-meta">
@@ -137,6 +137,7 @@ import { ref, computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/auth';
 import { useTips } from '@/composables/useTips';
+import { MONTHLY_CARD_DAILY_COINS } from '@quantum/shared/monthlyCard';
 
 definePageMeta({ middleware: 'auth', layout: 'user' });
 

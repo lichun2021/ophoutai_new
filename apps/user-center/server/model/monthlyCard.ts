@@ -1,4 +1,5 @@
 import { sql } from '../db';
+import { MONTHLY_CARD_DAILY_COINS } from '@quantum/shared/monthlyCard';
 
 // 获取北京时间日期字符串 YYYY-MM-DD
 export function getBeijingDate(offsetDays = 0): string {
@@ -50,6 +51,12 @@ export const getActiveCardsByUserId = async (userId: number): Promise<MonthlyCar
                 ORDER BY created_at ASC`,
         values: [userId, today],
     }) as MonthlyCard[];
+    // 旧版付费月卡开通时记录为 328，后续领取按现行额度发放。
+    for (const card of result) {
+        if (card.card_type === 'monthly' && card.daily_coins === 328 && Number(card.purchase_amount) > 0) {
+            card.daily_coins = MONTHLY_CARD_DAILY_COINS;
+        }
+    }
     return result;
 };
 

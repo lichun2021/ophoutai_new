@@ -75,6 +75,7 @@ import { ref, computed, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/auth';
 import { useTips } from '@/composables/useTips';
+import { MONTHLY_CARD_DAILY_COINS } from '@quantum/shared/monthlyCard';
 
 definePageMeta({ middleware: 'auth', layout: 'user' });
 
@@ -87,7 +88,7 @@ const cardType = computed(() => route.query.type === 'lifetime' ? 'lifetime' : '
 
 // 卡片配置
 const CARD_CONFIG = {
-  monthly:  { price: 328, dailyCoins: 328, productName: '月卡' },
+  monthly:  { price: 328, dailyCoins: MONTHLY_CARD_DAILY_COINS, productName: '月卡' },
   lifetime: { price: 980, dailyCoins: 500, productName: '终身卡' },
 };
 const cardConfig = computed(() => CARD_CONFIG[cardType.value]);
