@@ -1,7 +1,6 @@
-import { useBase, createRouter, defineEventHandler, getHeaders, getMethod, getRequestURL, readBody, getQuery, getCookie, createError, setResponseStatus, type H3Event } from "h3";
+import { useBase, createRouter, defineEventHandler, getHeaders, getMethod, getRequestURL, readBody, getQuery, createError, setResponseStatus, type H3Event } from "h3";
 import { verifyApiSignature } from '../utils/apiSign';
-import { signAdminSession } from '../utils/auth';
-import { verifyAdminSession } from '../utils/auth';
+import { issueAdminSession, requireActiveAdminSession } from '../utils/adminSession';
 import { requireAdminClientIp } from '../utils/adminAccessIp';
 import { getClientIp, checkGlobalBlacklist, checkClientRateLimit, banIpTemporarily } from '../utils/loginRateLimit';
 import * as UserCtrl from '../controller/user';
@@ -172,33 +171,22 @@ const withLogging = (handler: Function, apiName: string) => {
 const adminWrap = (handler: Function, apiName: string) => {
   return withLogging(async (event: H3Event) => {
     requireAdminClientIp(event);
-    const sid = getCookie(event, 'admin_sid');
-    const v = verifyAdminSession(sid);
-    if (!v.ok) {
-      throw createError({ statusCode: 401, statusMessage: 'Unauthorized' });
-    }
-    // 阻断通过 query/body 传入的 adminId/admin_id 越权
-    const q: any = getQuery(event) || {};
-    const qId = q.adminId ?? q.admin_id;
-    if (qId !== undefined && String(qId) !== String(v.adminId)) {
+    const adminId = await requireActiveAdminSession(event);
+    event.context.adminId = adminId;
+    const q = getQuery(event);
+    const queryActor = q.adminId ?? q.admin_id;
+    if (queryActor !== undefined && String(queryActor) !== String(adminId)) {
       throw createError({ statusCode: 403, statusMessage: 'Forbidden: adminId mismatch' });
     }
-    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes((getMethod(event) || 'GET').toUpperCase())) {
-      try {
-        const body: any = await readBody(event);
-        const bId = body?.adminId ?? body?.admin_id;
-        if (bId !== undefined && String(bId) !== String(v.adminId)) {
-          throw createError({ statusCode: 403, statusMessage: 'Forbidden: adminId mismatch' });
-        }
-      } catch { }
-    }
+    // Body fields may identify a target account; authorization always uses the verified actor.
+
     try {
       // 🔐 身份加固：强制清理可能存在的伪造 Header，确保 authorization 仅来自经过验证的 Session
       delete event.node.req.headers['authorization'];
       delete event.node.req.headers['Authorization'];
 
       // 统一从会话注入管理员ID，禁止通过参数伪造
-      event.node.req.headers['authorization'] = String(v.adminId);
+      event.node.req.headers['authorization'] = String(adminId);
     } catch { }
     return await handler(event);
   }, apiName);
@@ -214,43 +202,29 @@ router.post('/admin/login', defineEventHandler(async (event) => {
   const clientIp = requireAdminClientIp(event);
   const result: any = await AdminCtrl.login(event, clientIp);
 
-  // ===== 记录管理员登录日志（含IP）=====
+  // Only the completed password + TOTP branch returns this success code and account ID.
+  const authenticated = result?.code === 200 && Number.isSafeInteger(result.data?.id) && result.data.id > 0;
+  if (authenticated) {
+    const sid = await issueAdminSession(result.data.id);
+    event.node.res.setHeader('Set-Cookie', [
+      'auth_logged_in=true; Path=/; HttpOnly; SameSite=Lax',
+      'auth_is_user=false; Path=/; HttpOnly; SameSite=Lax',
+      `admin_sid=${sid}; Path=/; HttpOnly; SameSite=Lax`
+    ]);
+  }
   try {
-    const body2 = await readBody(event).catch(() => ({})) as any;
-    const adminName = String(body2?.name || '').trim() || 'unknown';
-    const success = !!(result && result.data);
-    const adminId = success ? (result.data?.id || null) : null;
-    const failReason = success ? '' :
-      (result?.code === 403 && result?.message?.includes('IP') ? 'IP不在白名单' :
-       result?.code === 403 ? '未绑定2FA' :
-       result?.code === 401 ? '2FA验证码错误' :
-       result?.code === 202 ? '需要2FA（前端处理）' : '密码错误');
-    const ua = String(event.node.req.headers['user-agent'] || '').substring(0, 255);
-    const { sql: dbSql } = await import('../db');
-    await dbSql({
+    const body = await readBody(event);
+    const reason = authenticated ? '' : result?.code === 202 ? '待验证二步验证码' : (result?.message || '认证失败');
+    const { sql } = await import('../db');
+    await sql({
       query: `INSERT INTO AdminLoginLogs (admin_name, admin_id, ip_address, user_agent, success, fail_reason, login_time)
               VALUES (?, ?, ?, ?, ?, ?, NOW())`,
-      values: [adminName, adminId, clientIp, ua, success ? 1 : 0, failReason]
+      values: [String(body?.name || '').trim(), authenticated ? result.data.id : null, clientIp,
+        String(event.node.req.headers['user-agent'] || '').slice(0, 255), authenticated ? 1 : 0, reason],
     });
-  } catch (logErr) {
-    console.error('[Admin Login] 写入登录日志失败:', logErr);
+  } catch (error) {
+    console.error('[Admin Login] 写入登录日志失败:', error);
   }
-  // ===== 登录日志结束 =====
-
-  try {
-    // 登录成功则设置短期会话 Cookie（占位实现，可后续改为真正签名会话）
-    const ok = !!(result && result.data);
-    if (ok) {
-      // 识别管理员/用户，这里管理员登录：auth_is_user=false
-      const adminId = result.data.id || result.data.admin_id || 0;
-      const sid = signAdminSession(adminId);
-      event.node.res.setHeader('Set-Cookie', [
-        'auth_logged_in=true; Path=/; HttpOnly; SameSite=Lax',
-        'auth_is_user=false; Path=/; HttpOnly; SameSite=Lax',
-        `admin_sid=${sid}; Path=/; HttpOnly; SameSite=Lax`
-      ]);
-    }
-  } catch { }
   return result;
 }));
 
@@ -857,7 +831,7 @@ router.post('/user/register', withLogging(UserCtrl.register, '用户注册接口
  * @body {user_id: number, status: number, admin_id: number}
  * @returns {Object} 操作结果
  */
-router.post('/user/ban', withLogging(UserCtrl.banUser, '封号/解封用户接口'));
+router.post('/user/ban', adminWrap(UserCtrl.banUser, '封号/解封用户接口'));
 
 /**
  * 根据第三方用户ID获取用户信息
@@ -1168,11 +1142,7 @@ router.post('/admin/servers/remove', adminWrap(ServerCfgCtrl.remove, '服务器�
  * @route GET /api/admin/server-status
  */
 router.get('/admin/server-status', defineEventHandler(async (event) => {
-  const sid = getCookie(event, 'admin_sid');
-  const v = verifyAdminSession(sid);
-  if (!v.ok) {
-    throw createError({ statusCode: 401, statusMessage: 'Unauthorized' });
-  }
+  await requireActiveAdminSession(event);
 
   const servers = (await listActive()).filter(s => (s as any).count_online !== 0);
   const now = new Date();
@@ -1189,6 +1159,7 @@ router.get('/admin/server-status', defineEventHandler(async (event) => {
       // 获取服务器在线数据 (PlatId: 1 返回所有平台的总在线数)
       console.log(`[服务器状态] ${s.name} - 请求在线数据`);
       const res = await fetch(url, {
+        redirect: 'error',
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

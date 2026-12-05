@@ -1,6 +1,6 @@
-import { H3Event, readBody, getQuery, createError, getHeader, getCookie } from 'h3';
+import { H3Event, readBody, getQuery, createError } from 'h3';
 import * as AdminModel from '../model/admin';
-import { verifyAdminSession } from '../utils/auth';
+import { requireActiveAdminSession } from '../utils/adminSession';
 import { IdipClient } from './gmport';
 import type { RowDataPacket } from 'mysql2';
 import { gameDbSql, getGameDatabases, checkGameDatabase } from '../db/gameDb';
@@ -10,9 +10,9 @@ import { insertGmOperationLog } from '../model/gmOperationLogs';
 // 根据区服动态创建 IdipClient（优先使用 GameServers.webhost）
 const createIdipClientForServer = async (identifier: string): Promise<IdipClient> => {
   // 读取区服配置
-  const cfg = await getGameServerByIdentifier(identifier).catch(() => null);
-  // 优先使用每服 webhost，否则回退到环境变量，再回退到默认值
-  const rawBase = (cfg?.webhost || process.env.GM_BASE_URL || '').replace(/\/+$/, '');
+  const cfg = await getGameServerByIdentifier(identifier);
+  if (!cfg || cfg.is_active !== 1) throw new Error('未找到已启用的游戏服务器');
+  const rawBase = cfg.webhost.replace(/\/+$/, '');
   // 补齐 /script 前缀（如果未包含）
   const baseURL = rawBase.includes('/script') ? rawBase : `${rawBase}/script`;
   const timeoutMs = parseInt(process.env.GM_TIMEOUT_MS || '10000');
@@ -35,62 +35,12 @@ const getPlayerName = async (bname: string, playerId: string): Promise<string | 
 
 // 权限验证函数
 const requireGMPermission = async (event: H3Event) => {
-  // 🔐 安全加固：不再信任 Header 中的 authorization，强制校验 Cookie 中的 Session
-  const sid = getCookie(event, 'admin_sid');
-  const v = verifyAdminSession(sid);
-  
-  if (!v.ok || !v.adminId) {
-    // 如果 Cookie 校验失败，尝试从 Header 获取（仅作为备选，且必须经过 AdminModel.getAdminWithPermissions 严格校验）
-    const authorizationHeader = getHeader(event, 'authorization');
-    const token = authorizationHeader ? parseInt(authorizationHeader) : null;
-    
-    if (!token) {
-      throw createError({
-        statusCode: 401,
-        statusMessage: '未提供有效的认证凭据'
-      });
-    }
-    
-    // 如果是通过 Header 传参，必须确保该 ID 确实拥有超级管理员权限
-    const adminWithPermissions = await AdminModel.getAdminWithPermissions(token);
-    if (!adminWithPermissions || adminWithPermissions.level > 0) {
-      throw createError({
-        statusCode: 403,
-        statusMessage: '非法访问：身份验证失败'
-      });
-    }
-    return adminWithPermissions;
+  const adminId = await requireActiveAdminSession(event);
+  const admin = await AdminModel.getAdminWithPermissions(adminId);
+  if (!admin || Number(admin.is_active) !== 1 || admin.level !== 0) {
+    throw createError({ statusCode: 403, statusMessage: '无权限访问GM功能' });
   }
-
-  try {
-    const adminWithPermissions = await AdminModel.getAdminWithPermissions(v.adminId);
-    if (!adminWithPermissions) {
-      throw createError({
-        statusCode: 401,
-        statusMessage: 'Token无效或已过期'
-      });
-    }
-
-    // 只有超级管理员(level 0)可以访问GM功能
-    if (adminWithPermissions.level > 0) {
-      throw createError({
-        statusCode: 403,
-        statusMessage: '无权限访问GM功能'
-      });
-    }
-
-    return adminWithPermissions;
-  } catch (error: any) {
-    console.error('[GM] 权限验证失败:', error);
-    // 如果已经是createError，直接重新抛出
-    if (error.statusCode) {
-      throw error;
-    }
-    throw createError({
-      statusCode: 401,
-      statusMessage: '认证失败'
-    });
-  }
+  return admin;
 };
 
 // 获取服务器列表

@@ -253,7 +253,7 @@ export const login = async (evt: H3Event, loginIp: string) => {
             // 获取管理员的完整权限信息（包含持久化的channelCodes）
             const adminWithPermissions = await AdminModel.getAdminWithPermissions(admin.id);
 
-            if (!adminWithPermissions) {
+            if (!adminWithPermissions || Number(adminWithPermissions.is_active) !== 1) {
                 return { data: null };
             }
 
@@ -278,9 +278,11 @@ export const login = async (evt: H3Event, loginIp: string) => {
                 channel_code: adminWithPermissions.channel_code || ''
             };
 
+            const { password: _hash, google_2fa_secret: _seed, ...account } = adminWithPermissions;
             return {
+                code: 200,
                 data: {
-                    ...adminWithPermissions,
+                    ...account,
                     permissions: JSON.stringify(permissions)
                 },
             };
@@ -4102,148 +4104,29 @@ export const getLTVTrendData = async (evt: H3Event) => {
 // 获取渠道数据
 // ==================== 平台币相关API ====================
 
-// 代理间转账
+// 操作者 ID 只来自中间件验证的会话，旧客户端的渠道字段只用于核对。
 export const adminTransferPlatformCoins = async (evt: H3Event) => {
-    try {
-        const body = await readBody(evt);
-        const { from_channel_code, to_channel_code, amount, remark, operator_channel_code } = body;
+    const body = await readBody(evt) ?? {};
+    const actor = { adminId: evt.context.adminId, claimedChannel: body.from_channel_code, claimedOperator: body.operator_channel_code };
+    const result = await PlatformCoinsModel.transferBetweenAdmins(actor, body.to_channel_code, body.amount, body.remark || '');
+    return { success: true, message: result.message, data: result };
+};
 
-        if (!from_channel_code || !to_channel_code || !amount) {
-            throw createError({
-                status: 400,
-                message: '缺少必要参数',
-            });
-        }
-
-        if (amount === 0) {
-            throw createError({
-                status: 400,
-                message: '转账金额不能为0',
-            });
-        }
-
-        const result = await PlatformCoinsModel.transferBetweenAdmins(
-            from_channel_code,
-            to_channel_code,
-            parseFloat(amount),
-            remark || '',
-            operator_channel_code || ''
-        );
-
-        return {
-            success: true,
-            message: result.message,
-            data: result
-        };
-    } catch (e: any) {
-        console.error('代理间转账失败:', e);
-        throw createError({
-            status: 500,
-            message: e.message || '转账失败',
-        });
-    }
-}
-
-// 代理给玩家转账
 export const adminTransferToPlayer = async (evt: H3Event) => {
-    try {
-        const authorizationHeader = getHeader(evt, 'authorization');
-        const token = authorizationHeader ? parseInt(authorizationHeader) : null;
-        if (!token) {
-            throw createError({ statusCode: 401, message: '未提供认证token' });
-        }
-        const currentAdmin = await AdminModel.getAdminWithPermissions(token);
-        if (!currentAdmin || currentAdmin.level > 0) {
-            throw createError({ statusCode: 403, message: '只有超级管理员可以给玩家发放平台币' });
-        }
+    const body = await readBody(evt) ?? {};
+    const userId = typeof body.user_id === 'number' || (typeof body.user_id === 'string' && /^\d+$/.test(body.user_id))
+        ? Number(body.user_id) : NaN;
+    const actor = { adminId: evt.context.adminId, claimedChannel: body.admin_channel_code, claimedOperator: body.operator_channel_code };
+    const result = await PlatformCoinsModel.transferToPlayer(actor, userId, body.amount, body.remark || '');
+    return { success: true, message: result.message, data: result };
+};
 
-        const body = await readBody(evt);
-        const { admin_channel_code, user_id, amount, remark, operator_channel_code } = body;
-
-        if (!admin_channel_code || !user_id || !amount) {
-            throw createError({
-                status: 400,
-                message: '缺少必要参数',
-            });
-        }
-
-        // 验证user_id是否为有效数字
-        const parsedUserId = parseInt(user_id.toString());
-        if (isNaN(parsedUserId) || parsedUserId <= 0) {
-            throw createError({
-                status: 400,
-                message: '用户ID必须是有效的正整数',
-            });
-        }
-
-        if (amount === 0) {
-            throw createError({
-                status: 400,
-                message: '转账金额不能为0',
-            });
-        }
-
-        const result = await PlatformCoinsModel.transferToPlayer(
-            admin_channel_code,
-            parsedUserId.toString(),
-            parseFloat(amount),
-            remark || '',
-            operator_channel_code || ''
-        );
-
-        return {
-            success: true,
-            message: result.message,
-            data: result
-        };
-    } catch (e: any) {
-        console.error('代理给玩家转账失败:', e);
-        throw createError({
-            status: 500,
-            message: e.message || '转账失败',
-        });
-    }
-}
-
-// 管理员分配平台币（现在受余额限制）
-export const allocatePlatformCoins = async (evt: H3Event) => {
-    try {
-        const body = await readBody(evt);
-        const { from_channel_code, to_channel_code, amount, remark, operator_channel_code } = body;
-
-        if (!from_channel_code || !to_channel_code || !amount) {
-            throw createError({
-                status: 400,
-                message: '缺少必要参数',
-            });
-        }
-
-        if (amount <= 0) {
-            throw createError({
-                status: 400,
-                message: '分配金额必须大于0',
-            });
-        }
-
-        const result = await PlatformCoinsModel.allocatePlatformCoins(
-            from_channel_code,
-            to_channel_code,
-            parseFloat(amount),
-            remark || '',
-            operator_channel_code || ''
-        );
-
-        return {
-            success: true,
-            message: result.message,
-            data: result
-        };
-    } catch (e: any) {
-        console.error('分配平台币失败:', e);
-        throw createError({
-            status: 500,
-            message: e.message || '分配失败',
-        });
+async function requireFundReadAccess(evt: H3Event, channel: string) {
+    const actorId = evt.context.adminId;
+    if (!Number.isSafeInteger(actorId) || actorId < 1) throw createError({ statusCode: 401, message: '缺少管理会话' });
+    const actor = await AdminModel.getAdminWithPermissions(actorId);
+    if (!actor || Number(actor.is_active) !== 1 || (actor.level !== 0 && actor.channel_code !== channel)) {
+        throw createError({ statusCode: 403, message: '无权读取此渠道的平台币记录' });
     }
 }
 
@@ -4264,6 +4147,7 @@ export const getAdminPlatformCoinTransactions = async (evt: H3Event) => {
         const parsedPage = Math.max(1, parseInt(page.toString()) || 1);
         const parsedPageSize = Math.max(1, Math.min(100, parseInt(page_size.toString()) || 20));
 
+        await requireFundReadAccess(evt, channel_code);
         const result = await PlatformCoinsModel.getAdminTransactions(
             channel_code,
             parsedPage,
@@ -4275,6 +4159,7 @@ export const getAdminPlatformCoinTransactions = async (evt: H3Event) => {
             data: result
         };
     } catch (e: any) {
+        if (e.statusCode) throw e;
         console.error('获取代理转账记录失败:', e);
         throw createError({
             status: 500,
@@ -4304,6 +4189,7 @@ export const getAdminToPlayerTransactions = async (evt: H3Event) => {
         if (start_date) filters.startDate = String(start_date);
         if (end_date) filters.endDate = String(end_date);
 
+        await requireFundReadAccess(evt, channel_code);
         const result = await PlatformCoinsModel.getAdminToPlayerTransactions(
             channel_code,
             parsedPage,
@@ -4316,6 +4202,7 @@ export const getAdminToPlayerTransactions = async (evt: H3Event) => {
             data: result
         };
     } catch (e: any) {
+        if (e.statusCode) throw e;
         console.error('获取代理给玩家转账记录失败:', e);
         throw createError({
             status: 500,
@@ -4337,6 +4224,7 @@ export const getAdminPlatformCoinBalance = async (evt: H3Event) => {
             });
         }
 
+        await requireFundReadAccess(evt, channel_code);
         const result = await PlatformCoinsModel.getAdminBalance(channel_code);
 
         return {
@@ -4344,6 +4232,7 @@ export const getAdminPlatformCoinBalance = async (evt: H3Event) => {
             data: result
         };
     } catch (e: any) {
+        if (e.statusCode) throw e;
         console.error('获取代理余额失败:', e);
         throw createError({
             status: 500,

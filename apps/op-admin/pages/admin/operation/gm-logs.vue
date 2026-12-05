@@ -98,6 +98,9 @@ const filters = ref({
 
 const opTypeOptions = [
   { label: '全部', value: 'all' },
+  { label: '创建区服', value: 'server_create' },
+  { label: '修改区服', value: 'server_update' },
+  { label: '删除区服', value: 'server_remove' },
   { label: '封号', value: 'ban' },
   { label: '解封', value: 'unban' },
   { label: '发物资', value: 'send_items' },
@@ -120,6 +123,9 @@ const columns = [
 
 const formatOpType = (t: string) => {
   switch (t) {
+    case 'server_create': return '创建区服';
+    case 'server_update': return '修改区服';
+    case 'server_remove': return '删除区服';
     case 'ban': return '封号';
     case 'unban': return '解封';
     case 'send_items': return '发物资';

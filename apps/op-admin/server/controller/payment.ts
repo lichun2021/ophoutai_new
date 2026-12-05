@@ -1,3 +1,4 @@
+import { GameServerTargetError } from '../utils/gameServerTargets';
 import { activatePaidCard } from '@quantum/shared/server/utils/cardEntitlements';
 import { getCardProduct } from '@quantum/shared/server/utils/cardProduct';
 import * as PaymentModel from '../model/payment';
@@ -596,12 +597,14 @@ async function notifyGameServer(
                     } catch { }
                 }
             } catch (e) {
+                if (e instanceof GameServerTargetError) throw e;
                 console.warn('按 worldId 查询 GameServers 失败，退回默认:', e);
             }
         }
         const targetGameServerUrl = preferredBaseUrl || gameServerUrl || systemConfig.notify_game_url || 'http://160.202.240.19:8888/update_pay_status';
 
         const response = await fetch(targetGameServerUrl, {
+            redirect: preferredBaseUrl ? 'error' : 'follow',
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(requestData),
@@ -976,6 +979,7 @@ async function deductPlatformCoinsForPayment(
                                 const rechargeUrl = `${webhost}/script/gmRecharge?playerId=${playerId}&rechargeType=${config.rechargeType}&goodsId=${finalGoodsId}&billno=${orderDetail.mch_order_id}`;
 
                                 const response = await fetch(rechargeUrl, {
+                                    redirect: 'error',
                                     method: 'GET',
                                     signal: AbortSignal.timeout(10000)
                                 });

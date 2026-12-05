@@ -1,6 +1,5 @@
-import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
+import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { pool, sql } from '../db';
-import { updatePlatformCoinsUnified } from './user';
 
 // 代理间平台币转账
 export type AdminPlatformCoinTransaction = {
@@ -38,85 +37,92 @@ export type AdminToPlayerPlatformCoinTransaction = {
     created_at?: string;
 };
 
-// 代理间转账
-export const transferBetweenAdmins = async (
-    fromChannelCode: string,
-    toChannelCode: string,
-    amount: number,
-    remark: string = '',
-    operatorChannelCode: string = ''
-) => {
+export class PlayerCoinTransferError extends Error {
+    constructor(message: string, readonly statusCode = 400) { super(message); }
+}
+
+// PaymentRecords.amount 是 DECIMAL(10, 2)，代理余额、代理间流水是 DECIMAL(15, 2)。
+export const MAX_PLATFORM_COIN_GRANT = 99_999_999.99;
+const MAX_BALANCE_CENTS = 999_999_999_999_999;
+
+type FundingActor = { adminId: number; claimedChannel?: unknown; claimedOperator?: unknown };
+
+function signedAmount(input: unknown, max: number) {
+    const text = typeof input === 'string' ? input.trim() : String(input);
+    const amount = Number(text);
+    if ((typeof input !== 'number' && typeof input !== 'string') || !/^-?\d+(?:\.\d{1,2})?$/.test(text)
+        || !Number.isFinite(amount) || amount === 0 || Math.abs(amount) > max) {
+        throw new PlayerCoinTransferError('请输入非零金额，最多两位小数且不能超出限额');
+    }
+    return amount;
+}
+
+async function lockFundingActor(connection: PoolConnection, actor: FundingActor) {
+    if (!Number.isSafeInteger(actor.adminId) || actor.adminId < 1) {
+        throw new PlayerCoinTransferError('需要有效的管理员会话', 401);
+    }
+    const [rows] = await connection.query<RowDataPacket[]>(
+        'SELECT id, name, level, is_active, channel_code, available_platform_coins FROM Admins WHERE id = ? FOR UPDATE',
+        [actor.adminId],
+    );
+    const admin = rows[0];
+    if (!admin || admin.level !== 0 || Number(admin.is_active) !== 1 || !admin.channel_code) {
+        throw new PlayerCoinTransferError('只有已启用的超级管理员可以操作平台币', 403);
+    }
+    if ((actor.claimedChannel !== undefined && actor.claimedChannel !== admin.channel_code)
+        || (actor.claimedOperator !== undefined && actor.claimedOperator !== admin.channel_code)) {
+        throw new PlayerCoinTransferError('操作人和出账渠道须属于当前会话', 403);
+    }
+    return admin;
+}
+
+function balanceAfter(balance: number, change: number) {
+    const cents = Math.round(balance * 100) + Math.round(change * 100);
+    if (!Number.isSafeInteger(cents) || cents < 0 || cents > MAX_BALANCE_CENTS) {
+        throw new PlayerCoinTransferError('余额不足或超出可用范围');
+    }
+    return cents / 100;
+}
+
+// 正数从操作者转出，负数从同一目标回收。两个余额和流水必须一同提交。
+export const transferBetweenAdmins = async (actor: FundingActor, targetChannel: string, input: unknown, remark = '') => {
+    const amount = signedAmount(input, MAX_BALANCE_CENTS / 100);
+    if (typeof remark !== 'string' || remark.length > 500) throw new PlayerCoinTransferError('转账备注无效');
+    if (typeof targetChannel !== 'string' || !targetChannel.trim()) throw new PlayerCoinTransferError('缺少目标渠道');
+    const connection = await pool.getConnection();
     try {
-        await sql({ query: 'START TRANSACTION' });
-
-        // 获取发送方信息
-        const fromAdmin = await sql({
-            query: 'SELECT name, available_platform_coins FROM Admins WHERE channel_code = ?',
-            values: [fromChannelCode]
-        }) as any[];
-
-        if (!fromAdmin.length) {
-            throw new Error('发送方代理不存在');
+        await connection.beginTransaction();
+        const from = await lockFundingActor(connection, actor);
+        const [rows] = await connection.query<RowDataPacket[]>(
+            'SELECT id, name, level, channel_code, is_active, available_platform_coins FROM Admins WHERE channel_code = ? FOR UPDATE',
+            [targetChannel],
+        );
+        const to = rows[0];
+        if (rows.length !== 1 || !to || to.id === from.id || Number(to.is_active) !== 1 || to.level < 1 || to.level > 4) {
+            throw new PlayerCoinTransferError('目标渠道须唯一对应一名启用的代理');
         }
-
-        // 获取接收方信息
-        const toAdmin = await sql({
-            query: 'SELECT name, available_platform_coins FROM Admins WHERE channel_code = ?',
-            values: [toChannelCode]
-        }) as any[];
-
-        if (!toAdmin.length) {
-            throw new Error('接收方代理不存在');
-        }
-
-        const fromBalance = parseFloat(fromAdmin[0].available_platform_coins) || 0;
-        const toBalance = parseFloat(toAdmin[0].available_platform_coins) || 0;
-
-        if (fromBalance < amount) {
-            throw new Error('余额不足');
-        }
-
-        const newFromBalance = fromBalance - amount;
-        const newToBalance = toBalance + amount;
-
-        // 更新发送方余额
-        await sql({
-            query: 'UPDATE Admins SET available_platform_coins = ? WHERE channel_code = ?',
-            values: [newFromBalance, fromChannelCode]
-        });
-
-        // 更新接收方余额
-        await sql({
-            query: 'UPDATE Admins SET available_platform_coins = ? WHERE channel_code = ?',
-            values: [newToBalance, toChannelCode]
-        });
-
-        // 记录流水
-        await sql({
-            query: `INSERT INTO AdminPlatformCoinTransactions 
-                   (from_channel_code, to_channel_code, from_admin_name, to_admin_name, 
-                    amount, from_balance_before, from_balance_after, to_balance_before, to_balance_after, 
-                    remark, operator_channel_code) 
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            values: [
-                fromChannelCode, toChannelCode, fromAdmin[0].name, toAdmin[0].name,
-                amount, fromBalance, newFromBalance, toBalance, newToBalance,
-                remark, operatorChannelCode
-            ]
-        });
-
-        await sql({ query: 'COMMIT' });
+        const fromBefore = Number(from.available_platform_coins ?? 0);
+        const toBefore = Number(to.available_platform_coins ?? 0);
+        const fromAfter = balanceAfter(fromBefore, -amount);
+        const toAfter = balanceAfter(toBefore, amount);
+        await connection.execute('UPDATE Admins SET available_platform_coins = ? WHERE id = ?', [fromAfter, from.id]);
+        await connection.execute('UPDATE Admins SET available_platform_coins = ? WHERE id = ?', [toAfter, to.id]);
+        await connection.execute(
+            `INSERT INTO AdminPlatformCoinTransactions
+               (from_channel_code, to_channel_code, from_admin_name, to_admin_name, amount,
+                from_balance_before, from_balance_after, to_balance_before, to_balance_after, remark, operator_channel_code)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [from.channel_code, to.channel_code, from.name, to.name, amount, fromBefore, fromAfter, toBefore, toAfter, remark, from.channel_code],
+        );
+        await connection.commit();
         return { success: true, message: '转账成功' };
-    } catch (error: any) {
-        await sql({ query: 'ROLLBACK' });
+    } catch (error) {
+        await connection.rollback().catch(() => connection.destroy());
         throw error;
+    } finally {
+        connection.release();
     }
 };
-
-export class PlayerCoinTransferError extends Error {}
-
-// PaymentRecords.amount 是 DECIMAL(10, 2)。
-export const MAX_PLATFORM_COIN_GRANT = 99_999_999.99;
 
 type PlayerGrant = {
     adminId: number;
@@ -127,7 +133,7 @@ type PlayerGrant = {
     requestId: string;
 };
 
-type FundingAccount = { channelCode: string; operatorChannelCode: string } | PlayerGrant;
+type FundingAccount = FundingActor | PlayerGrant;
 
 const transferPlayerBalance = async (
     fundingAccount: FundingAccount,
@@ -140,29 +146,12 @@ const transferPlayerBalance = async (
     }
 
     const connection = await pool.getConnection();
-    const runQuery: typeof sql = async ({ query, values = [] }) => {
-        const [rows] = await connection.query<RowDataPacket[] | ResultSetHeader>(query, values);
-        return rows;
-    };
-
     try {
         await connection.beginTransaction();
-        const isGrant = 'adminId' in fundingAccount;
-        const [admins] = await connection.query<RowDataPacket[]>(
-            `SELECT id, name, channel_code, level, is_active, available_platform_coins
-             FROM Admins WHERE ${isGrant ? 'id' : 'channel_code'} = ? LIMIT 2 FOR UPDATE`,
-            [isGrant ? fundingAccount.adminId : fundingAccount.channelCode],
-        );
-        const admin = admins[0];
-        if (isGrant && (!admin || admin.level !== 0 || Number(admin.is_active) !== 1)) {
-            throw new PlayerCoinTransferError('只有启用的超级管理员可以给玩家发放平台币');
-        }
-        if (admins.length !== 1 || !admin.channel_code) {
-            throw new PlayerCoinTransferError('无法唯一确定扣款管理员渠道');
-        }
-
+        const isGrant = 'requestId' in fundingAccount;
+        const admin = await lockFundingActor(connection, fundingAccount);
         const adminChannelCode: string = admin.channel_code;
-        const operatorChannelCode = isGrant ? adminChannelCode : fundingAccount.operatorChannelCode;
+        const operatorChannelCode = adminChannelCode;
         const transactionId = isGrant
             ? `bonus_tg_${admin.id}_${fundingAccount.requestId.toLowerCase()}`
             : `bonus_${Date.now()}_${userId}_${Math.random().toString(36).slice(2, 11)}`;
@@ -206,13 +195,10 @@ const transferPlayerBalance = async (
         if (amount > 0 && adminBalance < amount) throw new PlayerCoinTransferError('代理余额不足');
         if (amount < 0 && playerBalance < -amount) throw new PlayerCoinTransferError('玩家余额不足');
 
-        const newAdminBalance = adminBalance - amount;
-        await connection.query('UPDATE Admins SET available_platform_coins = ? WHERE id = ?', [newAdminBalance, admin.id]);
-        const updateResult = await updatePlatformCoinsUnified(userId, amount, 5, runQuery);
-        if (!updateResult.success || updateResult.newBalance === undefined) {
-            throw new Error(updateResult.message || '更新玩家余额失败');
-        }
-        const newPlayerBalance = updateResult.newBalance;
+        const newAdminBalance = balanceAfter(adminBalance, -amount);
+        const newPlayerBalance = balanceAfter(playerBalance, amount);
+        await connection.execute('UPDATE Admins SET available_platform_coins = ? WHERE id = ?', [newAdminBalance, admin.id]);
+        await connection.execute('UPDATE Users SET platform_coins = ? WHERE id = ?', [newPlayerBalance, userId]);
 
         await connection.query(
             `INSERT INTO AdminToPlayerPlatformCoinTransactions
@@ -255,16 +241,10 @@ const transferPlayerBalance = async (
 };
 
 // 后台继续支持正数发放和负数扣除。
-export const transferToPlayer = async (
-    adminChannelCode: string,
-    userId: string,
-    amount: number,
-    remark = '',
-    operatorChannelCode = '',
-) => {
-    const { success, message } = await transferPlayerBalance(
-        { channelCode: adminChannelCode, operatorChannelCode }, Number(userId), amount, remark,
-    );
+export const transferToPlayer = async (actor: FundingActor, userId: number, input: unknown, remark = '') => {
+    const amount = signedAmount(input, MAX_PLATFORM_COIN_GRANT);
+    if (typeof remark !== 'string' || remark.length > 500) throw new PlayerCoinTransferError('转账备注无效');
+    const { success, message } = await transferPlayerBalance(actor, userId, amount, remark);
     return { success, message };
 };
 
@@ -380,80 +360,4 @@ export const getAdminBalance = async (channelCode: string) => {
         platform_coins: parseFloat(result[0].platform_coins) || 0,
         available_platform_coins: parseFloat(result[0].available_platform_coins) || 0
     };
-};
-
-// 超级管理员分配平台币（现在也受余额限制）
-export const allocatePlatformCoins = async (
-    fromChannelCode: string, // 改为从指定渠道分配
-    toChannelCode: string,
-    amount: number,
-    remark: string = '',
-    operatorChannelCode: string = ''
-) => {
-    try {
-        await sql({ query: 'START TRANSACTION' });
-
-        // 获取发送方信息（超级管理员）
-        const fromAdmin = await sql({
-            query: 'SELECT name, available_platform_coins FROM Admins WHERE channel_code = ?',
-            values: [fromChannelCode]
-        }) as any[];
-
-        if (!fromAdmin.length) {
-            throw new Error('分配方代理不存在');
-        }
-
-        // 获取接收方信息
-        const toAdmin = await sql({
-            query: 'SELECT name, available_platform_coins FROM Admins WHERE channel_code = ?',
-            values: [toChannelCode]
-        }) as any[];
-
-        if (!toAdmin.length) {
-            throw new Error('接收方代理不存在');
-        }
-
-        const fromBalance = parseFloat(fromAdmin[0].available_platform_coins) || 0;
-        const toBalance = parseFloat(toAdmin[0].available_platform_coins) || 0;
-
-        // 检查发送方余额
-        if (fromBalance < amount) {
-            throw new Error('分配方余额不足');
-        }
-
-        const newFromBalance = fromBalance - amount;
-        const newToBalance = toBalance + amount;
-
-        // 更新发送方余额
-        await sql({
-            query: 'UPDATE Admins SET available_platform_coins = ? WHERE channel_code = ?',
-            values: [newFromBalance, fromChannelCode]
-        });
-
-        // 更新接收方余额
-        await sql({
-            query: 'UPDATE Admins SET available_platform_coins = ? WHERE channel_code = ?',
-            values: [newToBalance, toChannelCode]
-        });
-
-        // 记录流水
-        await sql({
-            query: `INSERT INTO AdminPlatformCoinTransactions 
-                   (from_channel_code, to_channel_code, from_admin_name, to_admin_name, 
-                    amount, from_balance_before, from_balance_after, to_balance_before, to_balance_after, 
-                    remark, operator_channel_code) 
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            values: [
-                fromChannelCode, toChannelCode, fromAdmin[0].name, toAdmin[0].name,
-                amount, fromBalance, newFromBalance, toBalance, newToBalance,
-                remark, operatorChannelCode
-            ]
-        });
-
-        await sql({ query: 'COMMIT' });
-        return { success: true, message: '分配成功' };
-    } catch (error: any) {
-        await sql({ query: 'ROLLBACK' });
-        throw error;
-    }
 };

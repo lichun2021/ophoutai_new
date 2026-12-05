@@ -1,3 +1,4 @@
+import { GameServerTargetError } from '../utils/gameServerTargets';
 import { sql } from '../db';
 import { getSystemConfig } from '../utils/systemConfig';
 import { getByWorldId } from '../model/gameServers';
@@ -537,7 +538,9 @@ export const deliverPackageToGame = async (purchaseRecordId: number, server_id: 
                     targetGameServerUrl = `${base}/send_mail`;
                 }
             }
-        } catch { }
+        } catch (err) {
+            if (err instanceof GameServerTargetError) throw err;
+        }
         if (!targetGameServerUrl) {
             const systemConfig = await getSystemConfig();
             targetGameServerUrl = systemConfig.gift_url || 'http://160.202.240.19:8888/send_mail';
@@ -555,6 +558,7 @@ export const deliverPackageToGame = async (purchaseRecordId: number, server_id: 
             title: mailPayload.title
         });
         const response = await fetch(targetGameServerUrl, {
+            redirect: 'error',
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(mailPayload)
@@ -785,6 +789,7 @@ export const deliverPackageToGameViaIDIP = async (purchaseRecordId: number, serv
         let respText = '';
         try {
             const response = await fetch(idipUrl, {
+                redirect: 'error',
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(idipPayload),

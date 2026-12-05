@@ -1,4 +1,5 @@
-import {sql} from '../db';
+import { pool, sql } from '../db';
+import { revokeAdminSessions } from '../utils/adminSession';
 
 export type Admin = {
     id: number;
@@ -362,10 +363,18 @@ export const updateGameIds = async (id: number, gameIds: number[]) => {
 
 // 切换管理员状态
 export const toggleAdminStatus = async (id: number, isActive: boolean) => {
-    await sql({
-        query: 'UPDATE Admins SET is_active = ?, updated_at = NOW() WHERE id = ?',
-        values: [isActive ? 1 : 0, id],
-    });
+    const conn = await pool.getConnection();
+    try {
+        await conn.beginTransaction();
+        await conn.execute('UPDATE Admins SET is_active = ?, updated_at = NOW() WHERE id = ?', [isActive ? 1 : 0, id]);
+        if (!isActive) await revokeAdminSessions(id);
+        await conn.commit();
+    } catch (error) {
+        await conn.rollback();
+        throw error;
+    } finally {
+        conn.release();
+    }
 }
 
 // 获取所有可用的游戏列表

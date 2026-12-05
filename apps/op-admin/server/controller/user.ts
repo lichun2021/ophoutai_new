@@ -1,9 +1,10 @@
+import type { RowDataPacket } from 'mysql2/promise';
 import * as UserModel from '../model/user';
 import { H3Event, getHeaders, getQuery } from 'h3';
 import { User } from '../model/user';
 import * as AdminModel from '../model/admin';
 import * as ApisModel from '../model/apis';
-import { sql } from '../db';
+import { pool, sql } from '../db';
 
 import * as auth from '../utils/auth';
 import * as crypto from 'crypto';
@@ -2198,68 +2199,30 @@ export const register = async (evt: H3Event) => {
 
 // 封号/解封用户接口（超级管理员专用）
 export const banUser = async (evt: H3Event) => {
+    const { user_id, status } = await readBody(evt);
+    const userId = Number(user_id);
+    const actor = evt.context.adminId;
+    if (!Number.isSafeInteger(actor) || actor <= 0) throw createError({ statusCode: 401, statusMessage: 'Unauthorized' });
+    if (!Number.isSafeInteger(userId) || userId <= 0 || (status !== 0 && status !== 1)) {
+        throw createError({ statusCode: 400, message: '用户 ID 或封禁状态无效' });
+    }
+    const db = await pool.getConnection();
     try {
-        const body = await readBody(evt);
-        const { user_id, status, admin_id } = body;
-
-
-
-        // 参数验证
-        if (!user_id || status === undefined) {
-            return {
-                status: "fail",
-                message: "缺少用户ID或状态参数"
-            };
-        }
-
-        if (status !== 0 && status !== 1) {
-            return {
-                status: "fail",
-                message: "状态值无效，只能是0（解封）或1（封号）"
-            };
-        }
-
-        // 验证管理员权限（只有超级管理员可以封号）
-        if (!admin_id) {
-            return {
-                status: "fail",
-                message: "需要管理员授权"
-            };
-        }
-
-        const admin = await AdminModel.getAdminWithPermissions(admin_id);
-        if (!admin || admin.level !== 0) {
-            return {
-                status: "fail",
-                message: "只有超级管理员可以封号用户"
-            };
-        }
-
-        // 更新用户状态
-        const result = await UserModel.updateUserStatus(user_id, status);
-
-        if (result.success) {
-            console.log(`用户状态更新成功: 用户ID=${user_id}, 状态=${status}, 操作员=${admin.name}`);
-            return {
-                status: "success",
-                message: result.message,
-                data: {
-                    user_id: user_id,
-                    status: status,
-                    operator: admin.name
-                }
-            };
-        } else {
-            return {
-                status: "fail",
-                message: result.message
-            };
-        }
+        await db.beginTransaction();
+        const [admins] = await db.execute<RowDataPacket[]>(
+            'SELECT name FROM Admins WHERE id = ? AND level = 0 AND is_active = 1 FOR SHARE', [actor],
+        );
+        if (!admins.length) throw createError({ statusCode: 403, message: '只有启用的超级管理员可封禁或解封用户' });
+        const [users] = await db.execute<RowDataPacket[]>('SELECT id FROM Users WHERE id = ? FOR UPDATE', [userId]);
+        if (!users.length) throw createError({ statusCode: 404, message: '用户不存在' });
+        await db.execute('UPDATE Users SET status = ? WHERE id = ?', [status, userId]);
+        await db.commit();
+        return { status: 'success', message: status ? '用户已封号' : '用户已解封',
+            data: { user_id: userId, status, operator: admins[0].name } };
     } catch (error) {
-        console.error('封号/解封用户失败:', error);
-        return {
-            status: "fail",
-            message: "封号/解封用户失败，请稍后重试"
-        };
+        await db.rollback();
+        throw error;
+    } finally {
+        db.release();
     }
 };

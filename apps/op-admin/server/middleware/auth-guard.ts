@@ -1,6 +1,5 @@
 import { defineEventHandler, getRequestURL, getCookie, setResponseStatus, sendRedirect, createError, getHeader } from 'h3';
-import { verifyAdminSession } from '../utils/auth';
-import { sql } from '../db';
+import { requireActiveAdminSession } from '../utils/adminSession';
 import { requireAdminClientIp } from '../utils/adminAccessIp';
 
 // 管理页面和管理 API 使用同一条来源限制，包括签发会话之前的登录和 2FA。
@@ -14,8 +13,8 @@ export default defineEventHandler(async (event) => {
   }
   const isAdminArea = path.startsWith('/admin') || path.startsWith('/data') ||
     path.startsWith('/pages/admin') || ['/home', '/game-list', '/channel-list', '/promoter-info'].includes(path);
-  const isAdminApi = /^\/api\/(admin|gm)(\/|$)/.test(path);
-  if (isAdminArea || isAdminApi || path === '/api/user/ban' || path === '/sdkapi/user/ban') {
+  const isAdminApi = /^\/api\/(admin|gm)(\/|$)/.test(path) || path === '/api/user/ban';
+  if (isAdminArea || isAdminApi || path === '/sdkapi/user/ban') {
     event.context.adminClientIp = requireAdminClientIp(event);
   }
   const host = String(getHeader(event, 'host') || '').toLowerCase();
@@ -67,37 +66,13 @@ export default defineEventHandler(async (event) => {
     // 路由前缀要求角色
     if (isAdminApi) {
       // 管理端与 GM 接口：必须有有效的管理员签名会话，并与 Authorization 一致
-      const sid = getCookie(event, 'admin_sid');
-      const v = verifyAdminSession(sid);
+      const adminId = await requireActiveAdminSession(event);
       const authz = getHeader(event, 'authorization');
-      const authId = authz ? parseInt(String(authz)) : NaN;
-      if (!v.ok) {
+      if (authz && authz !== String(adminId)) {
         throw createError({ statusCode: 401, statusMessage: 'Unauthorized' });
       }
-      // 如提供了 header，且与 cookie 解出的 id 不一致，则拒绝
-      if (!isNaN(authId) && authId !== v.adminId) {
-        throw createError({ statusCode: 401, statusMessage: 'Unauthorized' });
-      }
-      // 账号停用或删除后，已签发的旧会话也不能继续操作。
-      const accounts = await sql({
-        query: 'SELECT id FROM Admins WHERE id = ? AND is_active = 1 LIMIT 1',
-        values: [v.adminId],
-      }) as { id: number }[];
-      if (accounts.length !== 1) {
-        throw createError({ statusCode: 403, statusMessage: 'Account unavailable' });
-      }
-      // 将管理员ID写入上下文，便于控制器读取
-      try {
-        // @ts-ignore
-        event.context.adminId = v.adminId;
-      } catch {}
-      // 若缺少 authorization 头，自动注入，兼容依赖该头的控制器
-      if (!authz) {
-        try {
-          // @ts-ignore Node 原始 headers 可写入（用于向下游兼容）
-          event.node.req.headers['authorization'] = String(v.adminId);
-        } catch {}
-      }
+      event.context.adminId = adminId;
+      event.node.req.headers.authorization = String(adminId);
       // 仅管理员可访问
       if (isUser === 'true') {
         throw createError({ statusCode: 403, statusMessage: 'Forbidden' });
@@ -144,6 +119,13 @@ export default defineEventHandler(async (event) => {
     // SSR 环境用 302 跳转
     setResponseStatus(event, 302);
     return sendRedirect(event, target);
+  }
+
+  try {
+    event.context.adminId = await requireActiveAdminSession(event);
+  } catch (error: any) {
+    if (error?.statusCode !== 401 && error?.statusCode !== 403) throw error;
+    return sendRedirect(event, '/admin/login', 302);
   }
 
   // 普通用户禁止访问 /admin/**

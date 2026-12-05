@@ -1,6 +1,7 @@
+import type { PoolConnection } from 'mysql2/promise';
 import { sql } from '../db';
 
-export type GmOperationType = 'ban' | 'unban' | 'send_items' | 'recharge' | 'send_mail' | 'migrate_platform' | 'open_protect_shield' | 'delete_player' | 'create_admin';
+export type GmOperationType = 'ban' | 'unban' | 'send_items' | 'recharge' | 'send_mail' | 'migrate_platform' | 'open_protect_shield' | 'delete_player' | 'create_admin' | 'server_create' | 'server_update' | 'server_remove';
 
 export interface GmOperationLogInsert {
   op_type: GmOperationType;
@@ -18,8 +19,8 @@ export interface GmOperationLogInsert {
   error_message?: string | null;
 }
 
-export async function insertGmOperationLog(entry: GmOperationLogInsert) {
-  const result = await sql({
+export async function insertGmOperationLog(entry: GmOperationLogInsert, connection?: PoolConnection) {
+  const statement = {
     query: `INSERT INTO gm_operation_logs (
       op_type, server, player_id, player_name, open_id, role_id, platform,
       admin_id, admin_name, request_params, response_result, success, error_message
@@ -39,8 +40,12 @@ export async function insertGmOperationLog(entry: GmOperationLogInsert) {
       entry.success,
       entry.error_message ?? null
     ]
-  });
-  return result;
+  };
+  if (connection) {
+    const [result] = await connection.execute(statement.query, statement.values);
+    return result;
+  }
+  return sql(statement);
 }
 
 export interface QueryLogsParams {
