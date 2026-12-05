@@ -178,7 +178,7 @@ export const read = async (evt?: H3Event) => {
     }
 }
 
-export const login = async (evt: H3Event) => {
+export const login = async (evt: H3Event, loginIp: string) => {
     try {
         const body = await readBody(evt);
         const name = String(body?.name || '').trim();
@@ -189,13 +189,6 @@ export const login = async (evt: H3Event) => {
 
         if (admin) {
             // ===== IP 白名单校验 =====
-            // 获取客户端真实IP（阶梯：ali-cdn-real-ip > x-forwarded-for > x-real-ip）
-            const aliCdnIp = getHeader(evt, 'ali-cdn-real-ip') || '';
-            const xffRaw = getHeader(evt, 'x-forwarded-for') || '';
-            const xRealIp = getHeader(evt, 'x-real-ip') || '';
-            let loginIp = aliCdnIp || (xffRaw ? xffRaw.split(',')[0].trim() : '') || xRealIp || 'unknown';
-            if (loginIp.startsWith('::ffff:')) loginIp = loginIp.substring(7);
-
             const allowedIp = String((admin as any).allowed_ip || '').trim();
             if (allowedIp) {
                 // 支持逗号分隔多个IP："1.2.3.4,5.6.7.8"
@@ -1053,12 +1046,6 @@ export const createPromoter = async (evt: H3Event) => {
         try {
             const { insertGmOperationLog } = await import('../model/gmOperationLogs');
 
-            // 获取客户端 IP
-            const headers = getHeaders(evt);
-            const clientIp = (headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() ||
-                (headers['x-real-ip'] as string) ||
-                evt.node.req.socket.remoteAddress || 'unknown';
-
             await insertGmOperationLog({
                 op_type: 'create_admin',
                 server: 'system',
@@ -1070,7 +1057,7 @@ export const createPromoter = async (evt: H3Event) => {
                     new_admin_level: level,
                     new_channel_code: cleanChannelCode,
                     divide_rate: divide_rate,
-                    client_ip: clientIp // 记录 IP 到请求参数中
+                    client_ip: evt.context.adminClientIp
                 },
                 response_result: { success: true, new_admin_id: newAdminId },
                 success: 1,

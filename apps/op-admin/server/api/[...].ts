@@ -2,6 +2,7 @@ import { useBase, createRouter, defineEventHandler, getHeaders, getMethod, getRe
 import { verifyApiSignature } from '../utils/apiSign';
 import { signAdminSession } from '../utils/auth';
 import { verifyAdminSession } from '../utils/auth';
+import { requireAdminClientIp } from '../utils/adminAccessIp';
 import { getClientIp, checkGlobalBlacklist, checkClientRateLimit, banIpTemporarily } from '../utils/loginRateLimit';
 import * as UserCtrl from '../controller/user';
 import * as PaymentCtrl from '../controller/payment';
@@ -32,7 +33,7 @@ const withLogging = (handler: Function, apiName: string) => {
     // ========== 访问日志 ==========
     const headers = getHeaders(event);
     // 使用统一的 IP 提取逻辑（ali-cdn-real-ip 优先），限流与日志共用同一准确 IP
-    const ipAddress = getClientIp(headers as Record<string, string>);
+    const ipAddress = event.context.adminClientIp ?? getClientIp(headers as Record<string, string>);
     const userAgent = (headers['user-agent'] as string) || 'unknown';
     const method = getMethod(event);
     const url = getRequestURL(event);
@@ -170,6 +171,7 @@ const withLogging = (handler: Function, apiName: string) => {
 // 管理员会话校验封装：验证 admin_sid，并将 adminId 注入到请求头 authorization
 const adminWrap = (handler: Function, apiName: string) => {
   return withLogging(async (event: H3Event) => {
+    requireAdminClientIp(event);
     const sid = getCookie(event, 'admin_sid');
     const v = verifyAdminSession(sid);
     if (!v.ok) {
@@ -190,51 +192,6 @@ const adminWrap = (handler: Function, apiName: string) => {
         }
       } catch { }
     }
-    // 🔐 IP 白名单二次校验（登录态下同样受限，防止 Cookie 被盗后从任意 IP 操作）
-    try {
-      const fs = await import('fs');
-      const path = await import('path');
-      const cfgPaths = [
-        path.join(process.cwd(), 'server/config/security.json'),
-        '/data/config/security.json',
-        path.join(process.cwd(), 'config/security.json'),
-        process.env.SECURITY_CONFIG_PATH || ''
-      ];
-      let whitelist = '*';
-      for (const p of cfgPaths) {
-        if (p && fs.existsSync(p)) {
-          const cfg = JSON.parse(fs.readFileSync(p, 'utf-8'));
-          whitelist = String(cfg.adminLoginIpWhitelist || '*').trim();
-          break;
-        }
-      }
-      if (whitelist !== '*') {
-        const hdrs = getHeaders(event);
-        let clientIp = (
-          (hdrs['x-forwarded-for'] as string || '').split(',')[0].trim() ||
-          (hdrs['cf-connecting-ip'] as string || '').trim() ||
-          (hdrs['x-real-ip'] as string || '').trim() ||
-          event.node.req.socket?.remoteAddress || 'unknown'
-        ).replace(/^::ffff:/, '');
-        const allowed = whitelist.split(',').map((s: string) => s.trim()).filter(Boolean);
-        const ok = allowed.some((ip: string) => {
-          if (ip.includes('/')) {
-            const [net, bits] = ip.split('/');
-            const prefix = net.split('.').slice(0, Math.ceil(parseInt(bits) / 8)).join('.');
-            return clientIp.startsWith(prefix);
-          }
-          return clientIp === ip;
-        });
-        if (!ok) {
-          console.warn(`[AdminWrap] IP 白名单拦截: ${clientIp}, 路由: ${getRequestURL(event).pathname}`);
-          throw createError({ statusCode: 403, statusMessage: 'IP not allowed' });
-        }
-      }
-    } catch (ipErr: any) {
-      if (ipErr?.statusCode === 403) throw ipErr;
-      // 读取配置失败不阻断请求（保持可用性优先）
-    }
-
     try {
       // 🔐 身份加固：强制清理可能存在的伪造 Header，确保 authorization 仅来自经过验证的 Session
       delete event.node.req.headers['authorization'];
@@ -254,134 +211,8 @@ const adminWrap = (handler: Function, apiName: string) => {
  * @route POST /api/admin/login
  */
 router.post('/admin/login', defineEventHandler(async (event) => {
-  // 获取客户端 IP（提前获取，用于日志）
-  const headers = getHeaders(event);
-
-  // 调试：打印所有相关的 IP 头信息
-  console.log(`[Admin Login][DEBUG] 所有 IP 相关头信息:`, {
-    'cf-connecting-ip': headers['cf-connecting-ip'] || '无',
-    'x-real-ip': headers['x-real-ip'] || '无',
-    'x-forwarded-for': headers['x-forwarded-for'] || '无',
-    'socket': event.node.req.socket?.remoteAddress || '无'
-  });
-
-  // 优先级：X-Forwarded-For 第一个 IP > CF-Connecting-IP > X-Real-IP > socket
-  // 适配 Cloudflare + Web Proxy + 源站 的架构
-  let clientIp = 'unknown';
-  let ipSource = 'unknown';
-
-  if (headers['x-forwarded-for']) {
-    // X-Forwarded-For: 真实客户端IP, Cloudflare IP, ...
-    // 取第一个 IP（真实客户端 IP）
-    const forwardedIps = String(headers['x-forwarded-for']).split(',').map(ip => ip.trim());
-    clientIp = forwardedIps[0] || 'unknown';
-    ipSource = 'x-forwarded-for[0]';
-    console.log(`[Admin Login][DEBUG] X-Forwarded-For 解析:`, forwardedIps);
-  } else if (headers['cf-connecting-ip']) {
-    // Cloudflare 直接传递过来的真实 IP
-    clientIp = String(headers['cf-connecting-ip']).trim();
-    ipSource = 'cf-connecting-ip';
-  } else if (headers['x-real-ip']) {
-    // Web Proxy 从 CF-Connecting-IP 转换过来的 X-Real-IP
-    clientIp = String(headers['x-real-ip']).trim();
-    ipSource = 'x-real-ip';
-  } else if (event.node.req.socket?.remoteAddress) {
-    // 直连 socket IP（无代理时）
-    clientIp = event.node.req.socket.remoteAddress;
-    ipSource = 'socket';
-  }
-
-  // 清理 IPv6 前缀（::ffff:192.168.1.1 -> 192.168.1.1）
-  if (clientIp.startsWith('::ffff:')) {
-    clientIp = clientIp.substring(7);
-  }
-
-  console.log(`[Admin Login] 登录请求 - 客户端IP: ${clientIp} (来源: ${ipSource})`);
-
-  // IP 白名单检查（动态读取配置文件，支持热更新）
-  let whitelist = '*';
-  let configFound = false;
-
-  try {
-    const fs = await import('fs');
-    const path = await import('path');
-
-    // 尝试多个可能的路径
-    const possiblePaths = [
-      // 开发环境路径
-      path.join(process.cwd(), 'server/config/security.json'),
-      // 生产环境路径（相对于.output）
-      path.join(process.cwd(), '../server/config/security.json'),
-      // 生产环境实际路径（基于 nuxt3 目录结构）
-      path.join(process.cwd(), 'nuxt3/server/config/security.json'),
-      '/data/nuxt3/server/config/security.json',
-      // 用户指定的兼容路径
-      '/data/config/security.json',
-      path.join(process.cwd(), 'config/security.json'),
-      // 绝对路径（如果设置了环境变量）
-      process.env.SECURITY_CONFIG_PATH || ''
-    ];
-
-    console.log(`[Admin Login] 当前工作目录: ${process.cwd()}`);
-    console.log(`[Admin Login] 尝试查找配置文件...`);
-
-    let configPath = '';
-    for (const tryPath of possiblePaths) {
-      if (tryPath && fs.existsSync(tryPath)) {
-        configPath = tryPath;
-        configFound = true;
-        console.log(`[Admin Login] ✅ 找到安全配置文件: ${configPath}`);
-        break;
-      }
-    }
-
-    if (configPath) {
-      const configContent = fs.readFileSync(configPath, 'utf-8');
-      const securityConfig = JSON.parse(configContent);
-      whitelist = String(securityConfig.adminLoginIpWhitelist || '*').trim();
-      console.log(`[Admin Login] IP 白名单配置: ${whitelist}`);
-    } else {
-      console.warn('[Admin Login] ❌ 未找到安全配置文件，使用默认值 * (不限制)');
-      console.warn('[Admin Login] 尝试过的路径:', possiblePaths.filter(Boolean));
-    }
-  } catch (err) {
-    console.error('[Admin Login] 读取安全配置失败，使用默认值 *', err);
-  }
-
-  // 白名单验证
-  if (whitelist !== '*') {
-    const allowedIps = whitelist.split(',').map((ip: string) => ip.trim()).filter(Boolean);
-    console.log(`[Admin Login] 开始验证 IP: ${clientIp}, 允许列表: [${allowedIps.join(', ')}]`);
-
-    const isAllowed = allowedIps.some((allowedIp: string) => {
-      // 支持 CIDR 或精确匹配
-      if (allowedIp.includes('/')) {
-        // 简单 CIDR 匹配（可以后续扩展为完整 CIDR 库）
-        const [network, bits] = allowedIp.split('/');
-        const prefix = network.split('.').slice(0, Math.ceil(parseInt(bits) / 8)).join('.');
-        const matched = clientIp.startsWith(prefix);
-        console.log(`[Admin Login] CIDR 匹配: ${clientIp} vs ${allowedIp} (prefix: ${prefix}) => ${matched}`);
-        return matched;
-      }
-      const matched = clientIp === allowedIp;
-      console.log(`[Admin Login] 精确匹配: ${clientIp} vs ${allowedIp} => ${matched}`);
-      return matched;
-    });
-
-    if (!isAllowed) {
-      console.log(`[Admin Login] ❌ IP 白名单拦截: ${clientIp}, 允许列表: ${whitelist}`);
-      throw createError({
-        statusCode: 403,
-        statusMessage: 'IP not allowed'
-      });
-    }
-
-    console.log(`[Admin Login] ✅ IP 验证通过: ${clientIp}`);
-  } else {
-    console.log(`[Admin Login] ⚠️ 白名单为 *，不限制访问 (IP: ${clientIp})`);
-  }
-
-  const result: any = await AdminCtrl.login(event);
+  const clientIp = requireAdminClientIp(event);
+  const result: any = await AdminCtrl.login(event, clientIp);
 
   // ===== 记录管理员登录日志（含IP）=====
   try {
@@ -394,7 +225,7 @@ router.post('/admin/login', defineEventHandler(async (event) => {
        result?.code === 403 ? '未绑定2FA' :
        result?.code === 401 ? '2FA验证码错误' :
        result?.code === 202 ? '需要2FA（前端处理）' : '密码错误');
-    const ua = String((headers as any)['user-agent'] || '').substring(0, 255);
+    const ua = String(event.node.req.headers['user-agent'] || '').substring(0, 255);
     const { sql: dbSql } = await import('../db');
     await dbSql({
       query: `INSERT INTO AdminLoginLogs (admin_name, admin_id, ip_address, user_agent, success, fail_reason, login_time)
