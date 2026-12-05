@@ -1,3 +1,4 @@
+import type { PoolConnection } from 'mysql2/promise';
 import {sql} from '../db';
 
 export type AgentRelationship = {
@@ -30,14 +31,14 @@ export const read = async () => {
     return relationships as AgentRelationship[];
 };
 
-export const insert = async (relationshipData: Omit<AgentRelationship, 'id' | 'created_at'>) => {
+export const insert = async (relationshipData: Omit<AgentRelationship, 'id' | 'created_at'>, connection?: PoolConnection) => {
     const result = await sql({
         query: 'INSERT INTO AgentRelationships (parent_channel_code, child_channel_code) VALUES (?, ?)',
         values: [
             relationshipData.parent_channel_code,
             relationshipData.child_channel_code,
         ],
-    });
+    }, connection);
     return result;
 };
 

@@ -1,4 +1,4 @@
-import mysql, { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
+import mysql, { type PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 
 interface Options {
   query: string;
@@ -47,9 +47,9 @@ pool.on('enqueue', () => {
   console.error('Database connection error:');
 });
 
-export const sql = async ({ query, values = [] }: Options) => {
+export const sql = async ({ query, values = [] }: Options, connection?: PoolConnection) => {
   try {
-    const [rows] = await pool.query<RowDataPacket[] | ResultSetHeader>(query, values);
+    const [rows] = await (connection ?? pool).query<RowDataPacket[] | ResultSetHeader>(query, values);
     return rows;
   } catch (err) {
     console.error('Query error:', err);
