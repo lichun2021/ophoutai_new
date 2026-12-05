@@ -1,4 +1,3 @@
-import type { PoolConnection } from 'mysql2/promise';
 import {sql} from '../db';
 
 export type Admin = {
@@ -73,7 +72,7 @@ export const remove = async (id: number) => {
     });
 }
 
-export const insert = async (adminData: Omit<Admin, 'id' | 'created_at' | 'updated_at'>, connection?: PoolConnection) => {
+export const insert = async (adminData: Omit<Admin, 'id' | 'created_at' | 'updated_at'>) => {
     const result = await sql({
         query: 'INSERT INTO Admins (level, name, password, channel_code, settlement_type, settlement_amount, settlement_amount_available, divide_rate, platform_coins, available_platform_coins, tg_account, qq_account, email, phone, is_active, allowed_channel_codes, allowed_game_ids) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         values: [
@@ -95,7 +94,7 @@ export const insert = async (adminData: Omit<Admin, 'id' | 'created_at' | 'updat
             JSON.stringify(adminData.allowed_channel_codes || []),
             JSON.stringify(adminData.allowed_game_ids || [])
         ],
-    }, connection);
+    });
     return result;
 }
 

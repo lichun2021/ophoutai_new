@@ -6,8 +6,7 @@ import * as PaymentModel from '../model/payment';
 import { generate2FASecret, verify2FAToken } from '../utils/auth';
 import crypto from 'crypto';
 import { pool, sql } from '../db';
-import { insert as insertAgentRelationship } from '../model/agentRelationships';
-import { insertGmOperationLog } from '../model/gmOperationLogs';
+import { createDirectPromoter } from '@quantum/shared/server/utils/createDirectPromoter';
 import { validateChannelCodeFormat } from '../utils/channelCodeValidator';
 import { getItemName, formatGiftItemsDisplay } from '../utils/itemConfig';
 import { extractWorldIdFromBName } from '../model/gameServers';
@@ -190,7 +189,7 @@ export const login = async (evt: H3Event, loginIp: string) => {
 
         console.log("login:", admin ? { id: admin.id, level: admin.level, name: admin.name } : null, name);
 
-        if (admin) {
+        if (admin && Number(admin.is_active) === 1) {
             // ===== IP 白名单校验 =====
             const allowedIp = String((admin as any).allowed_ip || '').trim();
             if (allowedIp) {
@@ -914,125 +913,10 @@ export const removeGameFromAllAdmins = async (evt: H3Event) => {
 }
 
 // 创建直属下一级代理
-export const createPromoter = async (evt: H3Event) => {
-    const actorId = evt.context.adminId;
-    if (!Number.isSafeInteger(actorId) || actorId <= 0) {
-        throw createError({ statusCode: 401, message: '需要有效的管理员会话' });
-    }
-    const body = await readBody(evt);
-    const name = typeof body?.name === 'string' ? body.name.trim() : '';
-    if (!name || typeof body.password !== 'string' || !body.password) {
-        throw createError({ statusCode: 400, message: '缺少代理名称或密码' });
-    }
-    for (const field of ['phone', 'tg_account', 'qq_account', 'email']) {
-        if (body[field] != null && typeof body[field] !== 'string') {
-            throw createError({ statusCode: 400, message: '联系方式格式无效' });
-        }
-    }
-    const settlementType = body.settlement_type ?? 0;
-    if (!['number', 'string'].includes(typeof settlementType) || !Number.isInteger(Number(settlementType))) {
-        throw createError({ statusCode: 400, message: '结算方式无效' });
-    }
-    const validation = validateChannelCodeFormat(body.channel_code);
-    if (!validation.valid) throw createError({ statusCode: 400, message: validation.message });
-    const channelCode = body.channel_code.trim();
-    const matchesId = (value: unknown, id: number) => value === id || value === String(id);
-    for (const claimed of [body.current_admin_id, body.admin_id, body.adminId]) {
-        if (claimed !== undefined && !matchesId(claimed, actorId)) {
-            throw createError({ statusCode: 403, message: '操作者与登录账号不一致' });
-        }
-    }
-
-    const connection = await pool.getConnection();
-    let newAdminId: number;
-    let level: number;
-    try {
-        // 旧库的代理名与渠道没有唯一索引，锁定查重范围直到整笔创建提交。
-        await connection.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
-        await connection.beginTransaction();
-        const [actors] = await connection.query(
-            'SELECT id, name, level, channel_code, divide_rate, allowed_game_ids, is_active FROM Admins WHERE id = ? FOR UPDATE',
-            [actorId]
-        );
-        const actor = (actors as any[])[0];
-        if (!actor || Number(actor.is_active) !== 1 || !Number.isInteger(actor.level) || actor.level < 0 || actor.level >= 4) {
-            throw createError({ statusCode: 403, message: '当前账号不能创建下级代理' });
-        }
-        level = actor.level + 1;
-        if (body.level !== undefined && !matchesId(body.level, level)) {
-            throw createError({ statusCode: 403, message: '只能创建直属下一级代理' });
-        }
-
-        // 一级代理是代理树的根；其余等级一律挂在建号人自己的渠道下。
-        const parentChannel = actor.level === 0 ? null : actor.channel_code;
-        if (actor.level !== 0 && !parentChannel) {
-            throw createError({ statusCode: 403, message: '当前账号缺少直属渠道' });
-        }
-        if ((body.parent_admin_id != null && (!parentChannel || !matchesId(body.parent_admin_id, actorId))) ||
-            (body.parent_channel_code != null && body.parent_channel_code !== '' && body.parent_channel_code !== parentChannel)) {
-            throw createError({ statusCode: 403, message: '指定的上级与直属渠道不一致' });
-        }
-        const rawRate = body.divide_rate ?? 0;
-        const divideRate = Number(rawRate);
-        const maxRate = actor.level === 0 ? 100 : Math.max(0, Number(actor.divide_rate || 0) - 5);
-        if (!['number', 'string'].includes(typeof rawRate) || !Number.isFinite(divideRate) || divideRate < 0 || divideRate > maxRate) {
-            throw createError({ statusCode: 400, message: `分成比例必须在 0 到 ${maxRate} 之间` });
-        }
-        const [duplicates] = await connection.query(
-            'SELECT id FROM Admins WHERE name = ? OR channel_code = ? LIMIT 1 FOR UPDATE', [name, channelCode]
-        );
-        if ((duplicates as any[]).length) throw createError({ statusCode: 409, message: '代理名称或渠道代码已存在' });
-        const [relationships] = await connection.query(
-            'SELECT id FROM AgentRelationships WHERE parent_channel_code = ? OR child_channel_code = ? LIMIT 1 FOR UPDATE',
-            [channelCode, channelCode]
-        );
-        if ((relationships as any[]).length) throw createError({ statusCode: 409, message: '渠道代码已有代理关系' });
-
-        const SALT = '1a!@#33er4r';
-        const inner = crypto.createHash('md5').update(body.password).digest('hex');
-        const password = crypto.createHash('md5').update(inner + SALT).digest('hex');
-        const gameIds = typeof actor.allowed_game_ids === 'string' ? JSON.parse(actor.allowed_game_ids) : actor.allowed_game_ids;
-        const result = await AdminModel.insert({
-            name, password, level, channel_code: channelCode, divide_rate: divideRate,
-            phone: body.phone, settlement_type: Number(settlementType), tg_account: body.tg_account,
-            qq_account: body.qq_account, email: body.email, is_active: true,
-            allowed_channel_codes: [channelCode],
-            allowed_game_ids: Array.isArray(gameIds) ? gameIds : []
-        }, connection);
-        newAdminId = (result as { insertId: number }).insertId;
-
-        if (parentChannel) {
-            await insertAgentRelationship({ parent_channel_code: parentChannel, child_channel_code: channelCode }, connection);
-        }
-        await insertGmOperationLog({
-            op_type: 'create_admin', server: 'system', player_id: '0', player_name: 'system', open_id: 'system',
-            admin_id: actor.id, admin_name: actor.name, success: 1,
-            request_params: {
-                new_admin_name: name, new_admin_level: level, new_channel_code: channelCode,
-                parent_channel_code: parentChannel, divide_rate: divideRate, client_ip: evt.context.adminClientIp
-            },
-            response_result: { success: true, new_admin_id: newAdminId }
-        }, connection);
-        await connection.commit();
-    } catch (err: any) {
-        await connection.rollback();
-        if (err.statusCode) throw err;
-        if (err.code === 'ER_DUP_ENTRY' || err.code === 'ER_LOCK_DEADLOCK') {
-            throw createError({ statusCode: 409, message: '建号冲突，请刷新后重试' });
-        }
-        console.error('创建代理事务失败', err.code);
-        throw createError({ statusCode: 500, message: '代理创建失败' });
-    } finally {
-        connection.release();
-    }
-
-    try {
-        await AdminModel.cascadeRefreshUpwardPermissions(channelCode);
-    } catch (err) {
-        console.error('创建代理后刷新上级渠道权限失败', err);
-    }
-    return { success: true, message: '代理创建成功', data: { id: newAdminId, name, channel_code: channelCode, level } };
-};
+export const createPromoter = async (evt: H3Event) => createDirectPromoter({
+    pool, portal: 'op-admin', actorId: evt.context.adminId, clientIp: evt.context.adminClientIp,
+    body: await readBody(evt), validateChannelCodeFormat, refreshPermissions: AdminModel.cascadeRefreshUpwardPermissions
+});
 
 // 删除代理
 export const deletePromoter = async (evt: H3Event) => {

@@ -1,5 +1,6 @@
 import { defineEventHandler, getRequestURL, getCookie, setResponseStatus, sendRedirect, createError, getHeader } from 'h3';
 import { verifyAdminSession } from '../utils/auth';
+import { sql } from '../db';
 import { requireAdminClientIp } from '../utils/adminAccessIp';
 
 // 管理页面和管理 API 使用同一条来源限制，包括签发会话之前的登录和 2FA。
@@ -76,6 +77,14 @@ export default defineEventHandler(async (event) => {
       // 如提供了 header，且与 cookie 解出的 id 不一致，则拒绝
       if (!isNaN(authId) && authId !== v.adminId) {
         throw createError({ statusCode: 401, statusMessage: 'Unauthorized' });
+      }
+      // 账号停用或删除后，已签发的旧会话也不能继续操作。
+      const accounts = await sql({
+        query: 'SELECT id FROM Admins WHERE id = ? AND is_active = 1 LIMIT 1',
+        values: [v.adminId],
+      }) as { id: number }[];
+      if (accounts.length !== 1) {
+        throw createError({ statusCode: 403, statusMessage: 'Account unavailable' });
       }
       // 将管理员ID写入上下文，便于控制器读取
       try {

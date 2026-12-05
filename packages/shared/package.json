@@ -4,6 +4,7 @@
   "type": "module",
   "description": "Shared utilities and models for Quantum Publish platform",
   "exports": {
+    "./server/utils/createDirectPromoter": "./server/utils/createDirectPromoter.ts",
     "./server/utils/cardProduct": "./server/utils/cardProduct.ts",
     "./server/utils/cardEntitlements": "./server/utils/cardEntitlements.ts",
     "./server/utils/reportPaymentAmounts": "./server/utils/reportPaymentAmounts.ts",

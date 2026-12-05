@@ -174,7 +174,7 @@
                 <div class="action-buttons">
                   <UButton size="xs" color="blue" @click="viewPromoter(promoter)">详情</UButton>
                   <UButton size="xs" color="green" @click="editPromoter(promoter)">编辑</UButton>
-                  <UButton size="xs" color="orange" @click="toggleStatus(promoter)">
+                  <UButton v-if="canToggleStatus(promoter)" size="xs" color="orange" @click="toggleStatus(promoter)">
                     {{ promoter.is_active ? '禁用' : '启用' }}
                   </UButton>
                   <!-- 删除 
@@ -748,6 +748,13 @@ const editPromoter = (promoter) => {
 };
 
 // 切换状态
+const canToggleStatus = (promoter) => {
+  const actor = authStore.permissions;
+  return actor?.level >= 1 && actor.level <= 3 && promoter.level === actor.level + 1
+    && !!actor.channel_code && promoter.parent_channel_code === actor.channel_code
+    && promoter.id !== authStore.id;
+};
+
 const toggleStatus = async (promoter) => {
   try {
     const newStatus = !promoter.is_active;

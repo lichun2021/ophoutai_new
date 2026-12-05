@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
+const { createRequire } = require('node:module');
 const test = require('node:test');
 const { createEvent } = require('h3');
 const { createJiti } = require('jiti');
@@ -37,7 +38,7 @@ test('createPromoter binds actor, direct child, relationship and audit in one tr
         await pool.query(ddl.replace(new RegExp(table, 'i'), table));
     }
     await pool.query(`INSERT INTO Admins (id, level, name, password, channel_code, is_active, allowed_game_ids)
-        VALUES (1, 0, 'root-fixture', '', 'root-test', 1, '[7]'), (2, 0, 'disabled-fixture', '', 'disabled', 0, '[]')`);
+        VALUES (1, 0, 'root-fixture', '', 'root-test', 1, '[7]'), (2, 1, 'disabled-fixture', '', 'disabled', 0, '[]')`);
 
     // Give the application's DB module the isolated socket pool. All model queries use real InnoDB tables.
     t.mock.method(mysql, 'createPool', () => pool);
@@ -79,4 +80,78 @@ test('createPromoter binds actor, direct child, relationship and audit in one tr
     const [[counts]] = await pool.query(`SELECT (SELECT COUNT(*) FROM Admins) AS accounts,
         (SELECT COUNT(*) FROM AgentRelationships) AS links, (SELECT COUNT(*) FROM gm_operation_logs) AS audits`);
     assert.deepEqual(counts, { accounts: 6, links: 3, audits: 4 });
+    await pool.query('DROP TRIGGER reject_fixture_audit');
+
+    await t.test('agent portal uses its own signed session for direct-child creation and status changes', async (t) => {
+        const agentRequire = createRequire(path.resolve(__dirname, '../../agent-admin/package.json'));
+        const agentMysql = agentRequire('mysql2/promise');
+        if (agentMysql !== mysql) t.mock.method(agentMysql, 'createPool', () => pool);
+        // Exercise request signing without a Redis server or any HTTP forwarding.
+        const Redis = agentRequire('ioredis');
+        t.mock.method(Redis.prototype, 'connect', async () => {});
+        t.mock.method(Redis.prototype, 'set', async () => 'OK');
+        t.mock.method(globalThis, 'fetch', () => assert.fail('agent actions must execute locally'));
+        for (const key of ['ADMIN_SESSION_SECRET', 'API_SIGN_KEY']) {
+            const previous = process.env[key];
+            process.env[key] = randomUUID();
+            t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
+        }
+
+        const load = createJiti(agentRequire.resolve('./package.json'));
+        const guard = load('./server/middleware/auth-guard.ts').default;
+        const { signAdminSession } = load('./server/utils/auth.ts');
+        const { calcDailyToken, calcSign, pickSignParams } = load('./server/utils/apiSign.ts');
+        const create = load('./server/api/admin/create-promoter.post.ts').default;
+        const toggle = load('./server/api/admin/toggle-promoter-status.post.ts').default;
+        async function call(action, actor, values, signed = true) {
+            const payload = { ...values };
+            if (signed) {
+                payload.ts = Math.floor(Date.now() / 1000);
+                payload.nonce = randomUUID();
+                payload.sign = calcSign(pickSignParams(payload), calcDailyToken(new Date(payload.ts * 1000)));
+            }
+            const headers = { host: 'agent.example.test', 'content-type': 'application/json' };
+            if (actor != null) headers.cookie = 'admin_sid=' + signAdminSession(actor);
+            const event = createEvent({
+                url: '/api/admin/' + (action === create ? 'create-promoter' : 'toggle-promoter-status'),
+                method: 'POST', body: JSON.stringify(payload), headers, socket: { remoteAddress: '192.0.2.44' },
+            }, {});
+            await guard(event);
+            return action(event);
+        }
+
+        for (const [action, values] of [[create, body('portal-denied')], [toggle, { id: ids[2], is_active: false }]]) {
+            await assert.rejects(call(action, null, values), { statusCode: 401 });
+            await assert.rejects(call(action, ids[1], values, false), { statusCode: 401 });
+            await assert.rejects(call(action, 999999, values), { statusCode: 403, statusMessage: 'Account unavailable' });
+            for (const actor of [1, 2, ids[4]]) {
+                await assert.rejects(call(action, actor, values), { statusCode: 403 });
+            }
+            await assert.rejects(call(action, ids[1], { ...values, current_admin_id: 1 }), { statusCode: 403 });
+        }
+        await assert.rejects(call(create, ids[1], body('portal-denied', { parent_admin_id: ids[2] })), { statusCode: 403 });
+        const child = await call(create, ids[1], body('portal-child'));
+        assert.equal(child.data.level, 2);
+        const [[link]] = await pool.query('SELECT parent_channel_code FROM AgentRelationships WHERE child_channel_code=?', ['portal-child']);
+        assert.equal(link.parent_channel_code, 'branch-1');
+        const [[creation]] = await pool.query("SELECT admin_id, response_result FROM gm_operation_logs WHERE op_type='create_admin' ORDER BY id DESC LIMIT 1");
+        assert.equal(creation.admin_id, ids[1]);
+        assert.equal(creation.response_result.new_admin_id, child.data.id);
+
+        const [sibling] = await pool.query("INSERT INTO Admins (name, password, level, channel_code) VALUES ('sibling', '', 1, 'sibling')");
+        await assert.rejects(call(toggle, sibling.insertId, { id: child.data.id, is_active: false }), { statusCode: 403 });
+        for (const wanted of [false, false, true]) {
+            const result = await call(toggle, ids[1], { id: child.data.id, is_active: wanted });
+            assert.equal(result.success, true);
+            const [[row]] = await pool.query('SELECT is_active FROM Admins WHERE id=?', [child.data.id]);
+            assert.equal(row.is_active, Number(wanted));
+        }
+        const [audit] = await pool.query("SELECT admin_id, success FROM gm_operation_logs WHERE op_type='toggle_promoter_status' ORDER BY id");
+        assert.deepEqual(audit, [{ admin_id: ids[1], success: 1 }, { admin_id: ids[1], success: 1 }]);
+        await pool.query(`CREATE TRIGGER reject_fixture_toggle BEFORE INSERT ON gm_operation_logs
+            FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture toggle audit failure'`);
+        await assert.rejects(call(toggle, ids[1], { id: child.data.id, is_active: false }));
+        const [[restored]] = await pool.query('SELECT is_active FROM Admins WHERE id=?', [child.data.id]);
+        assert.equal(restored.is_active, 1);
+    });
 });

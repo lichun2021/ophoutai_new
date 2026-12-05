@@ -5,7 +5,9 @@ import * as PlatformCoinsModel from '../model/platformCoins';
 import * as PaymentModel from '../model/payment';
 import { generate2FASecret, verify2FAToken } from '../utils/auth';
 import crypto from 'crypto';
-import { sql } from '../db';
+import { pool, sql } from '../db';
+import { createDirectPromoter } from '@quantum/shared/server/utils/createDirectPromoter';
+import { validateChannelCodeFormat } from '../utils/channelCodeValidator';
 import { getItemName, formatGiftItemsDisplay } from '../utils/itemConfig';
 import { extractWorldIdFromBName } from '../model/gameServers';
 import { queryRechargeDaily, countRechargeDaily } from '../model/rechargeDaily';
@@ -190,7 +192,7 @@ export const login = async (evt: H3Event) => {
 
         console.log("login:", admin ? { id: admin.id, level: admin.level, name: admin.name } : null, name);
 
-        if (admin) {
+        if (admin && Number(admin.is_active) === 1) {
             // 统一密码规则：md5(md5(password) + salt)
             const SALT = '1a!@#33er4r';
             const inner = crypto.createHash('md5').update(pwd).digest('hex');
@@ -820,235 +822,11 @@ export const removeGameFromAllAdmins = async (evt: H3Event) => {
     }
 }
 
-// 创建代理
-export const createPromoter = async (evt: H3Event) => {
-    try {
-        const body = await readBody(evt);
-        const {
-            name,
-            password,
-            level,
-            channel_code,
-            phone,
-            settlement_type,
-            divide_rate,
-            tg_account,
-            qq_account,
-            email,
-            parent_admin_id,
-            parent_channel_code,
-            current_admin_id
-        } = body;
-
-        // 验证必填项
-        if (!name || !password || !channel_code) {
-            throw createError({
-                status: 400,
-                message: '缺少必填项：代理名称、密码、渠道代码',
-            });
-        }
-
-        // 验证等级和上级选择
-        if (level >= 2 && level <= 4 && !parent_admin_id) {
-            throw createError({
-                status: 400,
-                message: '创建2-4级代理时必须选择上级代理',
-            });
-        }
-
-        // 获取当前操作者信息
-        const currentAdminId = current_admin_id;
-        let currentAdmin = null;
-        if (currentAdminId) {
-            currentAdmin = await AdminModel.getAdminWithPermissions(currentAdminId);
-        }
-
-        // 验证分成比例权限
-        if (divide_rate !== undefined && divide_rate > 0) {
-            if (!currentAdmin) {
-                throw createError({
-                    status: 403,
-                    message: '无法获取当前用户信息',
-                });
-            }
-
-            // 超级管理员可以设置任意比例
-            if (currentAdmin.level !== 0) {
-                const currentDivideRate = currentAdmin.divide_rate || 0;
-                const maxAllowedRate = Math.max(0, currentDivideRate - 5);
-
-                if (divide_rate > maxAllowedRate) {
-                    throw createError({
-                        status: 400,
-                        message: `分成比例不能超过您的比例减5个点，最大允许设置: ${maxAllowedRate}%`,
-                    });
-                }
-            }
-        }
-
-        // 验证渠道代码格式和唯一性
-        const { validateChannelCode } = await import('../utils/channelCodeValidator');
-        const channelValidation = await validateChannelCode(channel_code);
-
-        if (!channelValidation.valid) {
-            throw createError({
-                status: 400,
-                message: channelValidation.message,
-            });
-        }
-
-        // 使用清理后的渠道代码
-        const cleanChannelCode = channelValidation.cleanCode || channel_code.trim();
-
-        // 获取创建者的游戏权限，让新创建的代理继承
-        let inheritedGameIds = [];
-        if (currentAdmin && currentAdmin.allowed_game_ids) {
-            inheritedGameIds = Array.isArray(currentAdmin.allowed_game_ids)
-                ? currentAdmin.allowed_game_ids
-                : JSON.parse(currentAdmin.allowed_game_ids || '[]');
-        }
-
-        // 唯一性重查：name 与 channel_code
-        const dupByName = await sql({
-            query: 'SELECT id FROM Admins WHERE name = ? LIMIT 1',
-            values: [name]
-        }) as any[];
-        if (dupByName.length > 0) {
-            throw createError({ status: 400, message: '代理名称已存在' });
-        }
-
-        const dupByChannel = await sql({
-            query: 'SELECT id FROM Admins WHERE channel_code = ? LIMIT 1',
-            values: [cleanChannelCode]
-        }) as any[];
-        if (dupByChannel.length > 0) {
-            throw createError({ status: 400, message: '渠道代码已存在' });
-        }
-
-        // 创建管理员数据（密码使用 md5(md5(password)+salt)）
-        const SALT = '1a!@#33er4r';
-        const inner = crypto.createHash('md5').update(password).digest('hex');
-        const finalHash = crypto.createHash('md5').update(inner + SALT).digest('hex');
-        const adminData = {
-            name,
-            password: finalHash,
-            level: level || 1,
-            channel_code: cleanChannelCode, // 使用清理后的渠道代码
-            phone: phone || '',
-            settlement_type: settlement_type || 0,
-            settlement_amount: 0,
-            settlement_amount_available: 0,
-            divide_rate: divide_rate || 0,
-            tg_account: tg_account || '',
-            qq_account: qq_account || '',
-            email: email || '',
-            is_active: true, // 新创建的管理员默认启用
-            allowed_channel_codes: [],
-            allowed_game_ids: inheritedGameIds // 继承创建者的游戏权限
-        };
-
-        // 插入管理员记录
-        const result = await AdminModel.insert(adminData) as any;
-        const newAdminId = result.insertId;
-
-        // 📝 记录创建日志
-        try {
-            const { insertGmOperationLog } = await import('../model/gmOperationLogs');
-
-            // 获取客户端 IP
-            const headers = getHeaders(evt);
-            const clientIp = (headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() ||
-                (headers['x-real-ip'] as string) ||
-                evt.node.req.socket.remoteAddress || 'unknown';
-
-            await insertGmOperationLog({
-                op_type: 'create_admin',
-                server: 'system',
-                player_id: '0',
-                player_name: 'system',
-                open_id: 'system',
-                request_params: {
-                    new_admin_name: name,
-                    new_admin_level: level,
-                    new_channel_code: cleanChannelCode,
-                    divide_rate: divide_rate,
-                    client_ip: clientIp // 记录 IP 到请求参数中
-                },
-                response_result: { success: true, new_admin_id: newAdminId },
-                success: 1,
-                admin_id: currentAdmin?.id || 0,
-                admin_name: currentAdmin?.name || 'unknown'
-            });
-        } catch (logError) {
-            console.error('记录创建管理员日志失败:', logError);
-        }
-
-        // 如果有上级代理，创建代理关系
-        let resolvedParentChannelCode = parent_channel_code;
-
-        // 如果没有传递parent_channel_code但有parent_admin_id，则从数据库获取
-        if (parent_admin_id && !resolvedParentChannelCode) {
-            const parentAdmin = await AdminModel.getAdminWithPermissions(parent_admin_id);
-            if (parentAdmin && parentAdmin.channel_code) {
-                resolvedParentChannelCode = parentAdmin.channel_code;
-            }
-        }
-
-        if (resolvedParentChannelCode && channel_code) {
-            try {
-                const AgentRelationships = await import('../model/agentRelationships');
-
-                // 检查关系是否已存在
-                const existingRelations = await AgentRelationships.findByChildChannelCode(channel_code);
-                if (existingRelations.length > 0) {
-                    // 代理关系已存在，跳过创建
-                } else {
-                    const result = await AgentRelationships.insert({
-                        parent_channel_code: resolvedParentChannelCode,
-                        child_channel_code: channel_code
-                    });
-                }
-            } catch (relationshipError) {
-                console.error('创建代理关系失败:', relationshipError);
-                // 代理关系创建失败不影响管理员创建，继续执行
-            }
-        }
-
-        // 刷新新代理的权限
-        try {
-            await AdminModel.refreshAdminPermissions(newAdminId);
-        } catch (permissionError) {
-            console.error('刷新新代理权限失败:', permissionError);
-        }
-
-        // 向上级联刷新所有上级代理的权限
-        if (channel_code) {
-            try {
-                await AdminModel.cascadeRefreshUpwardPermissions(channel_code);
-                console.log(`已完成向上级联刷新权限，新代理渠道: ${channel_code}`);
-            } catch (permissionError) {
-                console.error('向上级联刷新权限失败:', permissionError);
-            }
-        }
-
-        return {
-            success: true,
-            message: '代理创建成功',
-            data: {
-                id: newAdminId,
-                name,
-                channel_code,
-                level
-            }
-        };
-    } catch (e: any) {
-        console.error('创建代理失败:', e);
-        throw createError({
-            status: 500,
-            message: e.message,
-        });
-    }
-}
+// 创建直属下一级代理
+export const createPromoter = async (evt: H3Event) => createDirectPromoter({
+    pool, portal: 'agent-admin', actorId: evt.context.adminId, clientIp: evt.node.req.socket?.remoteAddress,
+    body: await readBody(evt), validateChannelCodeFormat, refreshPermissions: AdminModel.cascadeRefreshUpwardPermissions
+});
 
 // 更新代理信息
 export const updatePromoter = async (evt: H3Event) => {
@@ -1269,53 +1047,40 @@ export const deletePromoter = async (evt: H3Event) => {
 
 // 切换代理状态
 export const togglePromoterStatus = async (evt: H3Event) => {
-    try {
-        const body = await readBody(evt);
-        const { id, is_active } = body;
-
-        if (!id) {
-            throw createError({
-                status: 400,
-                message: '缺少代理ID',
-            });
-        }
-
-        if (is_active === undefined) {
-            throw createError({
-                status: 400,
-                message: '缺少状态参数',
-            });
-        }
-
-        // 检查代理是否存在
-        const existingAdmin = await AdminModel.getAdminWithPermissions(id);
-        if (!existingAdmin) {
-            throw createError({
-                status: 404,
-                message: '代理不存在',
-            });
-        }
-
-        // 切换状态
-        await AdminModel.toggleAdminStatus(id, is_active);
-
-        return {
-            success: true,
-            message: `代理状态已${is_active ? '启用' : '禁用'}`,
-            data: {
-                id,
-                name: existingAdmin.name,
-                is_active
-            }
-        };
-    } catch (e: any) {
-        console.error('切换代理状态失败:', e);
-        throw createError({
-            status: 500,
-            message: e.message,
-        });
+    const actorId = evt.context.adminId;
+    if (!Number.isSafeInteger(actorId) || actorId <= 0) {
+        throw createError({ statusCode: 401, message: '请先登录' });
     }
-}
+
+    const body = await readBody(evt);
+    const rawId = body?.id;
+    const id = typeof rawId === 'string' && /^[1-9]\d*$/.test(rawId) ? Number(rawId) : rawId;
+    const active = body?.is_active;
+    if (!Number.isSafeInteger(id) || id <= 0 || id > 2147483647 ||
+        !(typeof active === 'boolean' || active === 0 || active === 1)) {
+        throw createError({ statusCode: 400, message: '代理 ID 或启停状态无效' });
+    }
+
+    const query = getQuery(evt);
+    for (const source of [body, query]) {
+        for (const field of ['adminId', 'admin_id', 'current_admin_id']) {
+            if (source[field] !== undefined && String(source[field]) !== String(actorId)) {
+                throw createError({ statusCode: 403, message: '操作人身份不匹配' });
+            }
+        }
+    }
+
+    const isActive = Boolean(active);
+    const target = await AdminModel.setDirectChildStatus(actorId, id, isActive);
+    if (!target) {
+        throw createError({ statusCode: 403, message: '仅允许管理自己的直属下级代理' });
+    }
+    return {
+        success: true,
+        message: `代理状态已${isActive ? '启用' : '禁用'}`,
+        data: { id, name: target.name, is_active: isActive },
+    };
+};
 
 // 检查和修复代理关系
 export const checkAndFixAgentRelationships = async (evt: H3Event) => {

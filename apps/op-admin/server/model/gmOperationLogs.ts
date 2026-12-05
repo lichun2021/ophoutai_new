@@ -1,4 +1,3 @@
-import type { PoolConnection } from 'mysql2/promise';
 import { sql } from '../db';
 
 export type GmOperationType = 'ban' | 'unban' | 'send_items' | 'recharge' | 'send_mail' | 'migrate_platform' | 'open_protect_shield' | 'delete_player' | 'create_admin';
@@ -19,7 +18,7 @@ export interface GmOperationLogInsert {
   error_message?: string | null;
 }
 
-export async function insertGmOperationLog(entry: GmOperationLogInsert, connection?: PoolConnection) {
+export async function insertGmOperationLog(entry: GmOperationLogInsert) {
   const result = await sql({
     query: `INSERT INTO gm_operation_logs (
       op_type, server, player_id, player_name, open_id, role_id, platform,
@@ -40,7 +39,7 @@ export async function insertGmOperationLog(entry: GmOperationLogInsert, connecti
       entry.success,
       entry.error_message ?? null
     ]
-  }, connection);
+  });
   return result;
 }
 

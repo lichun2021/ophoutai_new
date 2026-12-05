@@ -1,11 +1,18 @@
-import { defineEventHandler, proxyRequest } from 'h3';
+import { createError, defineEventHandler, getQuery, readBody } from 'h3';
+import { createPromoter } from '../../controller/admin';
+import { verifyApiSignature } from '../../utils/apiSign';
 
-/**
- * 代理到 op-admin：创建代理
- * 此接口由 op-admin 统一维护，agent-admin 直接转发请求
- * 目标地址通过环境变量 OP_ADMIN_URL 配置，默认 http://localhost:3003
- */
-export default defineEventHandler((event) => {
-  const opAdminUrl = (process.env.OP_ADMIN_URL || 'http://localhost:3003').replace(/\/$/, '');
-  return proxyRequest(event, `${opAdminUrl}/api/admin/create-promoter`);
+export default defineEventHandler(async (event) => {
+  const actorId = event.context.adminId;
+  if (!Number.isSafeInteger(actorId) || actorId <= 0) {
+    throw createError({ statusCode: 401, message: '需要有效的代理会话' });
+  }
+  const query = getQuery(event);
+  for (const claimed of [query.admin_id, query.adminId]) {
+    if (claimed !== undefined && claimed !== String(actorId)) {
+      throw createError({ statusCode: 403, message: '操作者与登录账号不一致' });
+    }
+  }
+  await verifyApiSignature(event, '/api/admin/create-promoter', 'POST', query, await readBody(event));
+  return createPromoter(event);
 });

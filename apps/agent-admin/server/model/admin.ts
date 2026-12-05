@@ -1,4 +1,5 @@
-import {sql} from '../db';
+import type { RowDataPacket } from 'mysql2';
+import { pool, sql } from '../db';
 
 export type Admin = {
     id: number;
@@ -361,11 +362,54 @@ export const updateGameIds = async (id: number, gameIds: number[]) => {
 }
 
 // 切换管理员状态
-export const toggleAdminStatus = async (id: number, isActive: boolean) => {
-    await sql({
-        query: 'UPDATE Admins SET is_active = ?, updated_at = NOW() WHERE id = ?',
-        values: [isActive ? 1 : 0, id],
-    });
+export async function setDirectChildStatus(actorId: number, childId: number, isActive: boolean) {
+    const connection = await pool.getConnection();
+    try {
+        // 渠道码和父子关系均无唯一约束。锁住匹配范围，防止授权检查后改挂上级。
+        await connection.query('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE');
+        await connection.beginTransaction();
+        const [rows] = await connection.execute<RowDataPacket[]>(
+            `SELECT parent.name AS actor_name, child.name, child.is_active
+             FROM Admins parent
+             JOIN AgentRelationships edge ON edge.parent_channel_code = parent.channel_code
+             JOIN Admins child ON child.channel_code = edge.child_channel_code
+             WHERE parent.id = ? AND child.id = ? AND parent.id <> child.id
+               AND parent.is_active = 1 AND parent.level BETWEEN 1 AND 3
+               AND child.level = parent.level + 1
+               AND parent.channel_code <> '' AND child.channel_code <> ''
+               AND NOT EXISTS (SELECT 1 FROM Admins other
+                               WHERE other.channel_code = parent.channel_code AND other.id <> parent.id)
+               AND NOT EXISTS (SELECT 1 FROM Admins other
+                               WHERE other.channel_code = child.channel_code AND other.id <> child.id)
+               AND NOT EXISTS (SELECT 1 FROM AgentRelationships other
+                               WHERE other.child_channel_code = child.channel_code
+                                 AND other.parent_channel_code <> parent.channel_code)
+             LIMIT 1 FOR UPDATE`,
+            [actorId, childId],
+        );
+        const target = rows[0];
+        if (target && Number(target.is_active) !== Number(isActive)) {
+            await connection.execute(
+                'UPDATE Admins SET is_active = ?, updated_at = NOW() WHERE id = ?',
+                [Number(isActive), childId],
+            );
+            await connection.execute(
+                `INSERT INTO gm_operation_logs
+                 (op_type, server, admin_id, admin_name, request_params, success)
+                 VALUES ('toggle_promoter_status', 'system', ?, ?, CAST(? AS JSON), 1)`,
+                [actorId, target.actor_name, JSON.stringify({
+                    target_admin_id: childId, previous_is_active: target.is_active, is_active: isActive,
+                })],
+            );
+        }
+        await connection.commit();
+        return target;
+    } catch (err) {
+        await connection.rollback();
+        throw err;
+    } finally {
+        connection.release();
+    }
 }
 
 // 获取所有可用的游戏列表
