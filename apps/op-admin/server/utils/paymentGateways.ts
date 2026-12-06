@@ -882,6 +882,7 @@ const sxjzszProvider: PaymentProvider = {
                 msg: result.msg || 'success',
                 trade_no: data.trade_no || '',
                 payurl: data.payurl || null,
+                qrcode: data.qrcode || null,
                 html: data.html || null,
                 thirdParty: true
             };
@@ -1090,11 +1091,12 @@ type GatewayParamSet = {
 };
 
 export const gatewayParamSets: Record<string, GatewayParamSet & { supportQuery?: boolean; isOpen?: boolean; name?: string; remark?: string }> = {
-    // payment=1 使用 uzepayV2 一套参数，支持询单
+    // payment=1 使用 uzepayV2 一套参数（pay.uzepay.com 域名已失效，默认禁用防止误点）
     '1': {
         providerKey: 'uzepayV2',
+        name: '渠道1（域名已失效）',
         supportQuery: true,  // 支持询单功能
-        isOpen: true,  // 渠道是否启用
+        isOpen: false,  // 渠道是否启用
         credentials: {
             baseUrl: 'https://pay.uzepay.com/api/pay/create',
             pid: '1024',

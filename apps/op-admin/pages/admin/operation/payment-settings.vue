@@ -203,11 +203,16 @@
           v-for="channel in channels" 
           :key="channel.id" 
           class="channel-card"
-          :class="{ 'is-default': channel.isDefault }"
+          :class="{ 'is-default': channel.isDefault, 'is-disabled': !channel.isOpen }"
         >
           <div class="channel-header">
-            <div class="flex justify-between items-center mb-2">
-              <h4 class="text-base font-semibold text-gray-900">{{ channel.name }}</h4>
+            <div class="flex justify-between items-center gap-2 mb-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <UBadge :color="channel.isOpen ? 'blue' : 'gray'" variant="subtle" size="xs">
+                  渠道 {{ channel.id }}
+                </UBadge>
+                <h4 class="text-base font-semibold text-gray-900 truncate">{{ channel.name }}</h4>
+              </div>
               <UBadge v-if="channel.isDefault" color="green" size="sm">当前使用</UBadge>
             </div>
             <div class="text-xs text-gray-500 font-mono">{{ channel.provider }}</div>
@@ -240,26 +245,31 @@
           
           <div class="channel-footer">
             <UButton
-              color="primary"
+              type="button"
+              :color="channel.isOpen ? 'primary' : 'gray'"
               size="sm"
               variant="soft"
               block
+              :disabled="!channel.isOpen"
               @click="openRechargeDialog(channel)"
             >
-              平台币充值
+              {{ channel.isOpen ? '平台币充值' : '渠道已禁用' }}
             </UButton>
             <UButton 
               v-if="!channel.isDefault"
+              type="button"
               @click="switchChannel(channel.id)"
               :loading="switching === channel.id"
-              color="primary"
+              :disabled="!channel.isOpen"
+              :color="channel.isOpen ? 'primary' : 'gray'"
               size="sm"
               block
             >
-              切换到此渠道
+              {{ channel.isOpen ? '切换到此渠道' : '不可切换' }}
             </UButton>
             <UButton 
               v-else
+              type="button"
               disabled
               color="gray"
               size="sm"
@@ -487,93 +497,130 @@
 
     <!-- 渠道平台币充值 -->
     <UModal v-model="rechargeDialogVisible" :ui="{ width: 'w-full max-w-md' }">
-      <UCard>
-        <template #header>
-          <div class="flex items-center justify-between">
-            <h3>渠道平台币充值</h3>
-            <UBadge color="primary" variant="subtle" size="sm">
-              渠道 {{ rechargeForm.channelId || '-' }}
-            </UBadge>
+      <form aria-labelledby="manual-recharge-title" @submit.prevent="submitManualRecharge">
+        <UCard>
+          <template #header>
+            <div class="flex items-center justify-between gap-2">
+              <h3 id="manual-recharge-title" class="text-base font-semibold text-gray-900">渠道平台币充值</h3>
+              <UBadge color="primary" variant="subtle" size="sm">
+                渠道 {{ rechargeForm.channelId || '-' }} · {{ rechargeForm.channelName || '未命名' }}
+              </UBadge>
+            </div>
+          </template>
+
+          <div class="space-y-4">
+            <div class="text-xs text-gray-600 bg-gray-50 border border-gray-200 rounded-md px-3 py-2 flex flex-wrap gap-x-4 gap-y-1">
+              <span>网关：<code class="font-mono">{{ rechargeForm.provider || '-' }}</code></span>
+              <span>商户ID：<code class="font-mono">{{ rechargeForm.merchantId || '-' }}</code></span>
+            </div>
+
+            <UFormGroup label="用户ID" required>
+              <UInput
+                v-model="rechargeForm.userId"
+                name="user_id"
+                type="number"
+                inputmode="numeric"
+                min="1"
+                step="1"
+                required
+                placeholder="请输入用户ID"
+                @input="rechargeError = ''"
+              />
+            </UFormGroup>
+
+            <UFormGroup label="充值金额（元）" required>
+              <UInput
+                v-model="rechargeForm.amount"
+                name="amount"
+                type="number"
+                inputmode="decimal"
+                min="0.01"
+                step="0.01"
+                required
+                placeholder="例如：10"
+                @input="rechargeError = ''"
+              />
+            </UFormGroup>
+
+            <UFormGroup label="支付方式">
+              <USelect
+                v-model="rechargeForm.payType"
+                name="pay_type"
+                :options="payTypeOptions"
+              />
+            </UFormGroup>
+
+            <div v-if="rechargeError" role="alert" aria-live="polite">
+              <UAlert color="red" variant="subtle" icon="i-heroicons-exclamation-triangle">
+                <template #title>创建订单失败</template>
+                <p class="break-all">{{ rechargeError }}</p>
+              </UAlert>
+            </div>
+
+            <div v-if="rechargeResult" class="recharge-result" role="status" aria-live="polite">
+              <UAlert color="green" variant="subtle" icon="i-heroicons-check-circle">
+                <template #title>订单已创建</template>
+                <p>渠道：渠道 {{ rechargeResult.channel_id || rechargeForm.channelId }}（{{ rechargeResult.channel_name || rechargeForm.channelName }}）</p>
+                <p>订单号：{{ rechargeResult.transaction_id }}</p>
+                <p v-if="rechargeResult.pay_url">
+                  支付链接：
+                  <a
+                    :href="rechargeResult.pay_url"
+                    target="_blank"
+                    rel="noopener"
+                    class="recharge-link"
+                  >
+                    点击打开
+                  </a>
+                </p>
+                <p v-if="rechargeResult.qr_page">
+                  二维码页面：
+                  <a
+                    :href="rechargeResult.qr_page"
+                    target="_blank"
+                    rel="noopener"
+                    class="recharge-link"
+                  >
+                    点击查看
+                  </a>
+                </p>
+                <p v-if="!rechargeResult.pay_url && !rechargeResult.qr_page && rechargeResult.html">
+                  <UButton
+                    type="button"
+                    size="xs"
+                    color="green"
+                    variant="outline"
+                    @click="openRechargeHtml(rechargeResult.html)"
+                  >
+                    打开网关支付页
+                  </UButton>
+                </p>
+              </UAlert>
+            </div>
           </div>
-        </template>
 
-        <div class="space-y-4">
-          <UFormGroup label="用户ID" required>
-            <UInput
-              v-model="rechargeForm.userId"
-              type="number"
-              min="1"
-              placeholder="请输入用户ID"
-            />
-          </UFormGroup>
-
-          <UFormGroup label="充值金额（元）" required>
-            <UInput
-              v-model="rechargeForm.amount"
-              type="number"
-              min="0.01"
-              step="0.01"
-              placeholder="例如：100"
-            />
-          </UFormGroup>
-
-          <UFormGroup label="支付方式">
-            <USelect
-              v-model="rechargeForm.payType"
-              :options="payTypeOptions"
-            />
-          </UFormGroup>
-
-          <div v-if="rechargeResult" class="recharge-result">
-            <UAlert color="green" variant="subtle" icon="i-heroicons-check-circle">
-              <template #title>订单已创建</template>
-              <p>订单号：{{ rechargeResult.transaction_id }}</p>
-              <p v-if="rechargeResult.pay_url">
-                支付链接：
-                <a
-                  :href="rechargeResult.pay_url"
-                  target="_blank"
-                  rel="noopener"
-                  class="recharge-link"
-                >
-                  点击打开
-                </a>
-              </p>
-              <p v-if="rechargeResult.qr_page">
-                二维码页面：
-                <a
-                  :href="rechargeResult.qr_page"
-                  target="_blank"
-                  rel="noopener"
-                  class="recharge-link"
-                >
-                  点击查看
-                </a>
-              </p>
-            </UAlert>
-          </div>
-        </div>
-
-        <template #footer>
-          <div class="flex justify-end gap-3">
-            <UButton
-              color="gray"
-              variant="outline"
-              @click="closeRechargeDialog"
-              :disabled="rechargeSubmitting"
-            >
-              关闭
-            </UButton>
-            <UButton
-              color="primary"
-              :loading="rechargeSubmitting"
-              @click="submitManualRecharge"
-            >
-              创建订单
-            </UButton>
-          </div>
-        </template>
-      </UCard>
+          <template #footer>
+            <div class="flex justify-end gap-3">
+              <UButton
+                type="button"
+                color="gray"
+                variant="outline"
+                @click="closeRechargeDialog"
+                :disabled="rechargeSubmitting"
+              >
+                关闭
+              </UButton>
+              <UButton
+                type="submit"
+                color="primary"
+                :loading="rechargeSubmitting"
+              >
+                {{ rechargeSubmitLabel }}
+              </UButton>
+            </div>
+          </template>
+        </UCard>
+      </form>
     </UModal>
 
     <!-- 通知 -->
@@ -601,6 +648,7 @@ const isEdit = ref(false)
 const rechargeDialogVisible = ref(false)
 const rechargeSubmitting = ref(false)
 const rechargeResult = ref(null)
+const rechargeError = ref('')
 
 // 渠道管理数据
 const channels = ref([])
@@ -657,10 +705,25 @@ const payTypeOptions = [
 
 const rechargeForm = ref({
   channelId: '',
+  channelName: '',
+  provider: '',
+  merchantId: '',
   userId: '',
   amount: null,
   payType: 'alipay'
 })
+
+const rechargeSubmitLabel = computed(() => {
+  const amt = Number(rechargeForm.value.amount)
+  if (Number.isFinite(amt) && amt > 0) {
+    return `创建订单（¥${amt}）`
+  }
+  return '创建订单'
+})
+
+const extractFetchErrorMessage = (error, fallback = '请稍后再试') => {
+  return error?.data?.message || error?.response?._data?.message || error?.statusMessage || error?.message || fallback
+}
 
 // 计算属性
 const isSuperAdmin = computed(() => {
@@ -1035,7 +1098,7 @@ const switchChannel = async (channelId) => {
     console.error('切换渠道失败:', error)
     toast.add({
       title: '切换失败',
-      description: '网络错误',
+      description: extractFetchErrorMessage(error, '网络错误'),
       color: 'red'
     })
   } finally {
@@ -1044,18 +1107,39 @@ const switchChannel = async (channelId) => {
 }
 
 const openRechargeDialog = (channel) => {
+  if (!channel?.isOpen) {
+    toast.add({
+      title: '渠道已禁用',
+      description: `渠道 ${channel?.id || ''} 当前已关闭，无法发起充值`,
+      color: 'red'
+    })
+    return
+  }
   rechargeForm.value = {
     channelId: channel.id,
+    channelName: channel.name || `渠道${channel.id}`,
+    provider: channel.provider || '',
+    merchantId: channel.credentials?.pid || channel.credentials?.merchantId || channel.credentials?.mchId || '-',
     userId: '',
     amount: null,
     payType: 'alipay'
   }
   rechargeResult.value = null
+  rechargeError.value = ''
   rechargeDialogVisible.value = true
 }
 
 const closeRechargeDialog = () => {
   rechargeDialogVisible.value = false
+  rechargeError.value = ''
+}
+
+const openRechargeHtml = (html) => {
+  if (!process.client || !html) return
+  const blob = new Blob([html], { type: 'text/html;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  window.open(url, '_blank', 'noopener')
+  setTimeout(() => URL.revokeObjectURL(url), 60000)
 }
 
 const submitManualRecharge = async () => {
@@ -1066,27 +1150,30 @@ const submitManualRecharge = async () => {
   const amount = Number(rechargeForm.value.amount)
 
   if (!channelId) {
+    rechargeError.value = '缺少渠道信息，请重新选择渠道后再试'
     toast.add({
       title: '缺少渠道信息',
-      description: '请重新选择渠道后再试',
+      description: rechargeError.value,
       color: 'red'
     })
     return
   }
 
   if (!Number.isInteger(userId) || userId <= 0) {
+    rechargeError.value = '用户ID必须是正整数'
     toast.add({
       title: '验证失败',
-      description: '用户ID必须是正整数',
+      description: rechargeError.value,
       color: 'red'
     })
     return
   }
 
   if (!amount || Number.isNaN(amount) || amount <= 0) {
+    rechargeError.value = '请输入大于0的充值金额'
     toast.add({
       title: '验证失败',
-      description: '请输入大于0的充值金额',
+      description: rechargeError.value,
       color: 'red'
     })
     return
@@ -1095,6 +1182,7 @@ const submitManualRecharge = async () => {
   try {
     rechargeSubmitting.value = true
     rechargeResult.value = null
+    rechargeError.value = ''
 
     const response = await $fetch('/api/admin/payment-channels/manual-platform-coin', {
       method: 'POST',
@@ -1119,15 +1207,19 @@ const submitManualRecharge = async () => {
           window.open(response.data.qr_page, '_blank', 'noopener')
         } else if (response.data?.pay_url) {
           window.open(response.data.pay_url, '_blank', 'noopener')
+        } else if (response.data?.html) {
+          openRechargeHtml(response.data.html)
         }
       }
     } else {
       throw new Error(response.message || '创建订单失败')
     }
   } catch (error) {
+    const errMsg = extractFetchErrorMessage(error, '请稍后再试')
+    rechargeError.value = errMsg
     toast.add({
       title: '创建失败',
-      description: error.message || '请稍后再试',
+      description: errMsg,
       color: 'red'
     })
   } finally {
@@ -1317,6 +1409,11 @@ const submitManualRecharge = async () => {
 .channel-card.is-default {
   border-color: #10b981;
   background: #f0fdf4;
+}
+
+.channel-card.is-disabled {
+  opacity: 0.65;
+  background: #f9fafb;
 }
 
 .channel-header {

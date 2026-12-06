@@ -28,6 +28,7 @@ export const getAllPaymentChannels = async (evt: H3Event) => {
                 hasMd5Key: !!config.credentials.md5Key,
                 hasRsaKey: !!config.credentials.rsaPrivateKey,
                 merchantId: config.credentials.merchantId || null,
+                mchId: config.credentials.mchId || null,
                 defaultMethod: config.credentials.defaultMethod || null
             }
         }));
@@ -60,11 +61,18 @@ export const switchPaymentChannel = async (evt: H3Event) => {
             });
         }
 
-        // 验证渠道是否存在
-        if (!gatewayParamSets[channelId]) {
+        // 验证渠道是否存在及是否启用
+        const targetChannel = gatewayParamSets[channelId];
+        if (!targetChannel) {
             throw createError({
                 statusCode: 404,
                 message: '渠道不存在'
+            });
+        }
+        if (targetChannel.isOpen === false) {
+            throw createError({
+                statusCode: 400,
+                message: '渠道已关闭，无法切换'
             });
         }
 
@@ -125,17 +133,51 @@ export const getPaymentChannelStats = async (evt: H3Event) => {
     }
 };
 
+function normalizeClientIp(rawIp: string | string[] | undefined): string {
+    const raw = Array.isArray(rawIp) ? rawIp[0] : rawIp;
+    const ip = String(raw || '').split(',')[0].trim();
+    if (!ip) return '127.0.0.1';
+    if (ip.startsWith('::ffff:')) return ip.slice(7);
+    if (ip === '::1') return '127.0.0.1';
+    return ip;
+}
+
 function getClientIp(evt: H3Event): string {
     const headers = evt.node.req.headers;
     const xff = headers['x-forwarded-for'];
-    if (typeof xff === 'string' && xff.trim().length > 0) {
-        return xff.split(',')[0].trim();
+    if ((typeof xff === 'string' && xff.trim().length > 0) || (Array.isArray(xff) && xff.length > 0)) {
+        return normalizeClientIp(xff);
     }
     const xReal = headers['x-real-ip'];
-    if (typeof xReal === 'string' && xReal.trim().length > 0) {
-        return xReal.trim();
+    if ((typeof xReal === 'string' && xReal.trim().length > 0) || (Array.isArray(xReal) && xReal.length > 0)) {
+        return normalizeClientIp(xReal);
     }
-    return evt.node.req.socket.remoteAddress || '127.0.0.1';
+    return normalizeClientIp(evt.node.req.socket?.remoteAddress || '127.0.0.1');
+}
+
+function formatUpstreamErrorMessage(error: any, channelId?: string): string {
+    const baseMsg = String(error?.data?.message || error?.message || '创建订单失败').trim();
+    const causeMsg = String(error?.cause?.message || error?.cause?.code || '').trim();
+    const prefix = channelId && !baseMsg.includes(`渠道${channelId}`) && (error?.statusCode === undefined || error?.statusCode >= 500)
+        ? `渠道${channelId}请求失败: `
+        : '';
+    if (causeMsg && !baseMsg.includes(causeMsg)) {
+        return `${prefix}${baseMsg} (${causeMsg})`;
+    }
+    return `${prefix}${baseMsg || '创建订单失败'}`;
+}
+
+function truncateOrderErrorMsg(msg: string, maxLen = 250): string {
+    const text = String(msg || '').trim();
+    return text.length > maxLen ? `${text.slice(0, maxLen - 3)}...` : text;
+}
+
+function buildCashierNotifyUrl(notifyBaseRaw: string): string {
+    const trimmed = String(notifyBaseRaw || '').trim().replace(/\/+$/, '');
+    if (trimmed.endsWith('/api/payment/cashier-notify')) {
+        return trimmed;
+    }
+    return `${trimmed}/api/payment/cashier-notify`;
 }
 
 const PAYMENT_WAY_LABEL: Record<string, string> = {
@@ -146,6 +188,7 @@ const PAYMENT_WAY_LABEL: Record<string, string> = {
 
 export const createPlatformCoinOrder = async (evt: H3Event) => {
     let transactionId: string | null = null;
+    let resolvedChannelId: string | undefined;
     try {
         const body = await readBody(evt);
         const channelIdRaw = body?.channel_id ?? body?.channelId;
@@ -163,7 +206,8 @@ export const createPlatformCoinOrder = async (evt: H3Event) => {
             throw createError({ statusCode: 400, message: '缺少充值金额' });
         }
 
-        const channelId = String(channelIdRaw);
+        const channelId = String(channelIdRaw).trim();
+        resolvedChannelId = channelId;
         const amountNum = Number(amountRaw);
         const userId = Number(userIdRaw);
 
@@ -179,9 +223,10 @@ export const createPlatformCoinOrder = async (evt: H3Event) => {
             throw createError({ statusCode: 404, message: '渠道不存在' });
         }
         if (channelConfig.isOpen === false) {
-            throw createError({ statusCode: 400, message: '渠道已关闭，无法创建订单' });
+            throw createError({ statusCode: 400, message: `渠道${channelId}已关闭，无法创建订单` });
         }
 
+        const channelName = (channelConfig as any).name || `渠道${channelId}`;
         const payType = ['alipay', 'wxpay', 'bank'].includes(payTypeRaw) ? payTypeRaw : 'alipay';
         const paymentWay = PAYMENT_WAY_LABEL[payType] || payType;
 
@@ -200,6 +245,7 @@ export const createPlatformCoinOrder = async (evt: H3Event) => {
         const prefix = payType === 'wxpay' ? 'wx' : payType === 'bank' ? 'yl' : 'zfb';
         transactionId = `${prefix}_manual_${channelId}_${Date.now()}_${randomSuffix}`;
         const mchOrderId = transactionId;
+        const clientIp = getClientIp(evt);
 
         await PaymentModel.insert({
             user_id: user.id,
@@ -211,8 +257,8 @@ export const createPlatformCoinOrder = async (evt: H3Event) => {
             payment_id: parseInt(channelId, 10) || 0,
             world_id: 1,
             product_name: '平台币充值',
-            product_des: `管理员通过渠道${channelId}手动创建的平台币充值`,
-            ip: '',
+            product_des: `管理员通过渠道${channelId}(${channelName})手动创建的平台币充值`,
+            ip: clientIp,
             amount: amountFixed,
             mch_order_id: mchOrderId,
             msg: 'MANUAL_CHANNEL_PLATFORM_COIN',
@@ -225,9 +271,22 @@ export const createPlatformCoinOrder = async (evt: H3Event) => {
 
         const systemConfig = await getSystemConfig();
         const notifyBase = (systemConfig.notify_url || process.env.BASE_URL || 'http://localhost:3000').replace(/\/+$/, '');
-        const notifyUrl = `${notifyBase}/api/payment/third-party-notify`;
-        const returnUrl = `${systemConfig.pay_suc_url}?transaction_id=${transactionId}`;
-        const clientIp = getClientIp(evt);
+        // 平台币手动充值必须回调收银台回调地址，才能触发平台币到账逻辑
+        const notifyUrl = buildCashierNotifyUrl(notifyBase);
+        const returnBase = (systemConfig.pay_suc_url || `${notifyBase}/user/payment-success`).trim();
+        const returnUrl = `${returnBase}${returnBase.includes('?') ? '&' : '?'}transaction_id=${transactionId}`;
+
+        console.log('[Manual Platform Coin] 开始创建订单:', {
+            channelId,
+            channelName,
+            provider: channelConfig.providerKey,
+            userId: user.id,
+            amount: amountFixed.toFixed(2),
+            payType,
+            transactionId,
+            notifyUrl,
+            clientIp
+        });
 
         const thirdPartyResult = await executePaymentByChannelId(channelId, {
             type: payType,
@@ -256,6 +315,8 @@ export const createPlatformCoinOrder = async (evt: H3Event) => {
                 code: 200,
                 message: '订单创建成功',
                 data: {
+                    channel_id: channelId,
+                    channel_name: channelName,
                     transaction_id: transactionId,
                     mch_order_id: thirdPartyResult.trade_no || mchOrderId,
                     pay_url: thirdPartyResult.payurl || thirdPartyResult.urlscheme || null,
@@ -267,16 +328,16 @@ export const createPlatformCoinOrder = async (evt: H3Event) => {
         }
 
         console.error('[Manual Platform Coin] 第三方返回失败:', thirdPartyResult);
+        const gatewayErrorMsg = thirdPartyResult.msg || JSON.stringify(thirdPartyResult);
         await PaymentModel.updateOrderStatus(transactionId, 2);
-        await PaymentModel.updateOrderErrorMsg(transactionId, thirdPartyResult.msg || JSON.stringify(thirdPartyResult));
+        await PaymentModel.updateOrderErrorMsg(transactionId, truncateOrderErrorMsg(gatewayErrorMsg));
         throw createError({ statusCode: 502, message: thirdPartyResult.msg || '第三方返回失败', data: thirdPartyResult });
     } catch (error: any) {
+        const errorMessage = formatUpstreamErrorMessage(error, resolvedChannelId);
         if (transactionId) {
             try {
                 await PaymentModel.updateOrderStatus(transactionId, 2);
-                if (error?.message) {
-                    await PaymentModel.updateOrderErrorMsg(transactionId, error.message);
-                }
+                await PaymentModel.updateOrderErrorMsg(transactionId, truncateOrderErrorMsg(errorMessage));
             } catch (updateError) {
                 console.error('更新手动订单状态失败:', updateError);
             }
@@ -284,7 +345,7 @@ export const createPlatformCoinOrder = async (evt: H3Event) => {
         console.error('创建平台币手动订单失败:', error);
         throw createError({
             statusCode: error?.statusCode || 500,
-            message: error?.message || '创建订单失败'
+            message: errorMessage
         });
     }
 };

@@ -1,6 +1,6 @@
 import * as PaymentModel from '../model/payment';
 import * as ExternalGiftPackageModel from '../model/externalGiftPackage';
-import { H3Event, getHeader, setResponseStatus, getQuery } from 'h3';
+import { H3Event, getHeader, setResponseStatus, getQuery, readRawBody } from 'h3';
 import * as crypto from 'crypto';
 import { Payment } from '../model/payment';
 import { PaymentSetting } from '../model/paymentSettings';
@@ -1868,535 +1868,69 @@ export const doPayment = async (evt: H3Event) => {
     }
 };
 
-/**
- * 第三方支付通知处理
- */
-export const handleThirdPartyNotify = async (evt: H3Event) => {
-    const startTime = Date.now();
-    const requestId = `notify_${startTime}_${Math.random().toString(36).substr(2, 9)}`;
+const PAYMENT_NOTIFY_OP_ADMIN_BASE = (process.env.OP_ADMIN_BASE_URL || 'http://127.0.0.1:3003').replace(/\/+$/, '');
+
+async function proxyPaymentNotifyToOpAdmin(evt: H3Event, targetPath: string): Promise<string> {
+    const method = (evt.node.req.method || 'GET').toUpperCase();
+    const rawUrl = evt.node.req.url || '';
+    const queryIdx = rawUrl.indexOf('?');
+    const search = queryIdx >= 0 ? rawUrl.slice(queryIdx) : '';
+    const targetUrl = `${PAYMENT_NOTIFY_OP_ADMIN_BASE}${targetPath}${search}`;
+
+    const forwardHeaders: Record<string, string> = {};
+    const contentType = getHeader(evt, 'content-type');
+    const xff = getHeader(evt, 'x-forwarded-for');
+    const xRealIp = getHeader(evt, 'x-real-ip');
+    const userAgent = getHeader(evt, 'user-agent');
+    if (contentType) forwardHeaders['content-type'] = contentType;
+    if (xff) forwardHeaders['x-forwarded-for'] = xff;
+    if (xRealIp) forwardHeaders['x-real-ip'] = xRealIp;
+    if (userAgent) forwardHeaders['user-agent'] = userAgent;
+
+    let rawBody: string | undefined;
+    if (method !== 'GET' && method !== 'HEAD') {
+        try {
+            const body = await readRawBody(evt, 'utf8');
+            if (typeof body === 'string') {
+                rawBody = body;
+            }
+        } catch (err: any) {
+            console.warn(`[PaymentNotifyProxy] 读取请求体失败(${targetPath}):`, err?.message || err);
+        }
+    }
 
     try {
-        console.log(`[${requestId}] === 开始处理第三方支付回调 ===`);
-        console.log(`[${requestId}] 时间: ${new Date().toISOString()}`);
-        console.log(`[${requestId}] 请求方法: ${evt.node.req.method}`);
-        console.log(`[${requestId}] 请求URL: ${evt.node.req.url}`);
-        console.log(`[${requestId}] 请求头:`, evt.node.req.headers);
-
-        // 获取请求参数 - 支持GET和POST方式
-        const query = getQuery(evt);
-        const requestMethod = evt.node.req.method?.toUpperCase();
-        console.log(`[${requestId}] GET查询参数:`, query);
-
-        let body: any = {};
-
-        // 根据请求方法选择参数来源，避免在GET请求上调用readBody产生错误日志
-        if (requestMethod === 'POST') {
-            try {
-                body = await readBody(evt);
-                console.log(`[${requestId}] POST请求体读取成功:`, body);
-            } catch (e) {
-                console.log(`[${requestId}] POST body读取失败，回退到GET参数`);
-                body = query;
-            }
-        } else {
-            // GET请求直接使用query参数
-            console.log(`[${requestId}] 检测到GET请求，使用query参数`);
-            body = query;
-        }
-
-        console.log(`[${requestId}] 最终使用的通知参数:`, body);
-        console.log(`[${requestId}] 参数类型:`, typeof body);
-        console.log(`[${requestId}] 参数键值对:`, Object.keys(body));
-
-        // 检查订单状态（先检查，避免查询不必要的订单）
-        // 兼容两种格式：
-        //   旧格式: trade_status === 'TRADE_SUCCESS'
-        //   众合支付新格式: state === 1
-        const isPaySuccess = body.trade_status === 'TRADE_SUCCESS' || Number(body.state) === 1;
-        console.log(`[${requestId}] 订单状态:`, { trade_status: body.trade_status, state: body.state, isPaySuccess });
-        if (!isPaySuccess) {
-            console.log(`[${requestId}] 订单状态不是成功`);
-            setResponseStatus(evt, 200);
-            return 'success'; // 即使不是成功状态也返回success避免重复通知
-        }
-
-        console.log(`[${requestId}] 订单状态验证成功!`);
-
-        // 查找本地订单 - 兼容两种字段：旧格式用 trade_no，众合支付用 outTradeNo
-        const notifyOrderNo = body.trade_no || body.outTradeNo || '';
-        console.log(`[${requestId}] 使用订单号查找订单:`, notifyOrderNo);
-
-        const result = await sql({
-            query: 'SELECT * FROM PaymentRecords WHERE mch_order_id = ? LIMIT 1',
-            values: [notifyOrderNo]
-        }) as any[];
-
-        const localOrder = result.length > 0 ? result[0] : null;
-
-        if (!localOrder) {
-            console.error(`[${requestId}] 订单不存在, 订单号:`, notifyOrderNo);
-            setResponseStatus(evt, 200);
-            return 'fail';
-        }
-
-        console.log(`[${requestId}] 订单查找成功!`, { transaction_id: localOrder.transaction_id, mch_order_id: localOrder.mch_order_id });
-
-        // 验签：根据订单 the payment_id（渠道ID）选择对应的网关
-        const dbChannelId = localOrder.payment_id;
-        const channelId = String(dbChannelId || '1');
-        console.log(`[${requestId}] [回调追踪] 订单号:${localOrder.transaction_id}, 数据库存的渠道ID:${dbChannelId}, 最终采用ID:${channelId}`);
-
-        const { getProviderByChannelId } = await import('../utils/paymentGateways');
-        let provider, credentials;
-        try {
-            const result = getProviderByChannelId(channelId);
-            provider = result.provider;
-            credentials = result.credentials;
-            console.log(`[${requestId}] 使用渠道 ${channelId} 的配置进行验签`);
-        } catch (error) {
-            console.error(`[${requestId}] 获取支付渠道配置失败:`, error);
-            // 降级到系统默认配置
-            const { selectProviderBySystemParam } = await import('../utils/paymentGateways');
-            const result = await selectProviderBySystemParam();
-            provider = result.provider;
-            credentials = result.credentials;
-            console.log(`[${requestId}] 降级使用系统默认配置进行验签`);
-        }
-
-        const verified = provider.verify ? provider.verify(body, credentials) : true;
-        if (!verified) {
-            console.error(`[${requestId}] 签名验证失败! 渠道ID: ${channelId}`);
-            setResponseStatus(evt, 200);
-            return 'fail';
-        }
-
-        console.log(`[${requestId}] 签名验证成功!`);
-
-        // 检查订单是否已经处理过
-        console.log(`[${requestId}] 检查订单处理状态:`, localOrder.payment_status);
-        if (localOrder.payment_status === 3) {
-            console.log(`[${requestId}] 订单已处理过:`, notifyOrderNo);
-            setResponseStatus(evt, 200);
-            return 'success';
-        }
-
-        // 验证金额
-        // 兼容两种格式：旧格式 money（元），众合支付新格式 amount（分）
-        console.log(`[${requestId}] 开始验证金额...`);
-        let notifyAmount: number;
-        if (body.amount !== undefined && body.money === undefined) {
-            // 众合支付格式：amount 单位为分
-            notifyAmount = parseInt(body.amount) / 100;
-        } else {
-            // 旧格式：money 单位为元
-            notifyAmount = parseFloat(body.money);
-        }
-        const orderAmount = parseFloat(String(localOrder.amount || 0));
-        console.log(`[${requestId}] 通知金额:`, notifyAmount, '订单金额:', orderAmount);
-
-        if (Math.abs(notifyAmount - orderAmount) > 0.01) {
-            console.error(`[${requestId}] 金额不匹配:`, { notify: notifyAmount, order: orderAmount });
-            setResponseStatus(evt, 200);
-            return 'fail';
-        }
-
-        console.log(`[${requestId}] 金额验证成功!`);
-
-        // 更新订单状态
-        console.log(`[${requestId}] 开始更新订单状态为成功...`);
-        console.log(`🔍 [第三方回调] 当前订单支付方式状态:`, {
-            transactionId: localOrder.transaction_id,
-            currentPaymentWay: localOrder.payment_way,
-            isPaymentWayEmpty: !localOrder.payment_way,
-            isPaymentWayUnknown: localOrder.payment_way === '未知',
-            callbackType: body.type || 'unknown',
-            callbackParams: body
+        console.log(`[PaymentNotifyProxy] ${method} ${targetPath}${search ? '?...' : ''} -> ${PAYMENT_NOTIFY_OP_ADMIN_BASE}${targetPath}`);
+        const resp = await fetch(targetUrl, {
+            method,
+            headers: forwardHeaders,
+            body: rawBody,
+            signal: (AbortSignal as any).timeout ? (AbortSignal as any).timeout(20000) : undefined,
         });
-
-        // 修复支付方式字段
-        await fixPaymentWay(localOrder, body, requestId);
-
-        const currentTime = getCurrentFormattedTime();
-        console.log(`[${requestId}] 更新参数:`, {
-            transaction_id: localOrder.transaction_id,
-            status: 3,
-            currentTime,
-            trade_no: body.trade_no
-        });
-
-        await PaymentModel.updateOrderStatus(localOrder.transaction_id || '', 3, currentTime, currentTime, body.trade_no || body.tradeNo || '');
-        console.log(`[${requestId}] 订单状态更新完成!`);
-
-        // --- 支付路由 Redis 额度累加 ---
-        try {
-
-            const isRoutingEnabled = await getSystemParam('payment_routing_enabled', 'false');
-            if (isRoutingEnabled === 'true') {
-                const { getOrderRuleMapping, incrementRedisUsedQuota } = await import('../model/paymentRouting');
-                const ruleId = await getOrderRuleMapping(localOrder.transaction_id || '');
-                if (ruleId) {
-                    await incrementRedisUsedQuota(ruleId, notifyAmount);
-                    console.log(`[${requestId}] 支付路由 Redis 额度已累加: 规则ID=${ruleId}, 金额=${notifyAmount}`);
-                }
-            }
-        } catch (redisErr) {
-            console.error(`[${requestId}] 支付路由 Redis 额度累加失败:`, redisErr);
-        }
-        // --- End ---
-
-        const giftHandled = await processGiftOrder(localOrder, requestId, body.trade_no);
-
-        if (!giftHandled) {
-            // 延迟通知游戏服
-            console.log(`[${requestId}] 设置延迟游戏服通知...`);
-            setTimeout(async () => {
-                try {
-                    console.log(`[${requestId}] 开始执行延迟游戏服通知`);
-                    await notifyGameServer(
-                        String(localOrder.transaction_id || ''),
-                        String(localOrder.wuid || ''),
-                        String(localOrder.server_url || ''),
-                        undefined,
-                        Number(localOrder.world_id || 0)
-                    );
-                    console.log(`[${requestId}] 延迟游戏服通知完成`);
-                } catch (error) {
-                    console.error(`[${requestId}] 延迟通知游戏服失败:`, error);
-                }
-            }, 120000); // 120秒延迟
-        } else {
-            console.log(`[${requestId}] 礼包订单已处理，跳过游戏服通知`);
-        }
-
-        const endTime = Date.now();
-        const processingTime = endTime - startTime;
-        console.log(`[${requestId}] === 第三方支付回调处理完成，返回success ===`);
-        console.log(`[${requestId}] 总处理时间: ${processingTime}ms`);
-        setResponseStatus(evt, 200);
-        return 'SUCCESS'; // 众合支付等第三方要求大写
-
+        const text = await resp.text();
+        console.log(`[PaymentNotifyProxy] <- ${resp.status} ${text.slice(0, 120)}`);
+        setResponseStatus(evt, resp.status);
+        return text;
     } catch (error: any) {
-        const endTime = Date.now();
-        const processingTime = endTime - startTime;
-        console.error(`[${requestId}] 处理第三方支付通知失败:`, error);
-        console.error(`[${requestId}] 错误堆栈:`, error.stack);
-        console.error(`[${requestId}] 处理时间: ${processingTime}ms`);
+        console.error(`[PaymentNotifyProxy] 转发 ${targetPath} 到 op-admin 失败:`, error?.message || error);
         setResponseStatus(evt, 200);
         return 'fail';
     }
+}
+
+/**
+ * 第三方支付通知处理 — 统一转发到 op-admin 验签与发货
+ * user-center 不持有真实支付网关密钥（paymentGateways 为空壳），回调必须由 op-admin 处理
+ */
+export const handleThirdPartyNotify = async (evt: H3Event) => {
+    return proxyPaymentNotifyToOpAdmin(evt, '/api/payment/third-party-notify');
 };
 
 /**
- * 收银台支付回调通知处理 - 专门处理平台币充值
- * 与普通支付回调不同，这里需要特殊的平台币到账逻辑
+ * 收银台支付回调通知处理 — 统一转发到 op-admin 验签与平台币/月卡到账
  */
 export const handleCashierPaymentNotify = async (evt: H3Event) => {
-    const startTime = Date.now();
-    const requestId = `cashier_notify_${startTime}_${Math.random().toString(36).substr(2, 9)}`;
-
-    try {
-        console.log(`[${requestId}] === 开始处理收银台支付回调 ===`);
-        console.log(`[${requestId}] 时间: ${new Date().toISOString()}`);
-        console.log(`[${requestId}] 请求方法: ${evt.node.req.method}`);
-        console.log(`[${requestId}] 请求URL: ${evt.node.req.url}`);
-        console.log(`[${requestId}] 请求头:`, evt.node.req.headers);
-
-        // 获取请求参数 - 支持GET和POST方式
-        const query = getQuery(evt);
-        const requestMethod = evt.node.req.method?.toUpperCase();
-        console.log(`[${requestId}] GET查询参数:`, query);
-
-        let body: any = {};
-
-        // 根据请求方法选择参数来源，避免在GET请求上调用readBody产生错误日志
-        if (requestMethod === 'POST') {
-            try {
-                body = await readBody(evt);
-                console.log(`[${requestId}] POST请求体读取成功:`, body);
-            } catch (e) {
-                console.log(`[${requestId}] POST body读取失败，回退到GET参数`);
-                body = query;
-            }
-        } else {
-            // GET请求直接使用query参数
-            console.log(`[${requestId}] 检测到GET请求，使用query参数`);
-            body = query;
-        }
-
-        console.log(`[${requestId}] 最终使用的通知参数:`, body);
-        console.log(`[${requestId}] 参数类型:`, typeof body);
-        console.log(`[${requestId}] 参数键值对:`, Object.keys(body));
-
-        // 检查订单状态（先检查，避免查询不必要的订单）
-        // 兼容两种格式：旧格式 trade_status，众合支付新格式 state
-        const isPaySuccess = body.trade_status === 'TRADE_SUCCESS' || Number(body.state) === 1;
-        console.log(`[${requestId}] 订单状态:`, { trade_status: body.trade_status, state: body.state, isPaySuccess });
-        if (!isPaySuccess) {
-            console.log(`[${requestId}] 订单状态不是成功`);
-            setResponseStatus(evt, 200);
-            return 'success'; // 即使不是成功状态也返回success避免重复通知
-        }
-
-        console.log(`[${requestId}] 订单状态验证成功!`);
-
-        // 查找本地订单 - 兼容 trade_no（旧）和 outTradeNo（众合支付）
-        const notifyOrderNo = body.trade_no || body.outTradeNo || '';
-        console.log(`[${requestId}] 使用订单号查找订单:`, notifyOrderNo);
-
-        const result = await sql({
-            query: 'SELECT * FROM PaymentRecords WHERE mch_order_id = ? LIMIT 1',
-            values: [notifyOrderNo]
-        }) as any[];
-
-        const localOrder = result.length > 0 ? result[0] : null;
-
-        if (!localOrder) {
-            console.error(`[${requestId}] 订单不存在, 订单号:`, notifyOrderNo);
-            setResponseStatus(evt, 200);
-            return 'fail';
-        }
-
-        console.log(`[${requestId}] 订单查找成功!`, { transaction_id: localOrder.transaction_id, mch_order_id: localOrder.mch_order_id });
-
-        // 验签：根据订单 the payment_id（渠道ID）选择对应的网关
-        const dbChannelId = localOrder.payment_id;
-        const channelId = String(dbChannelId || '1');
-        console.log(`[${requestId}] [回调追踪] 订单号:${localOrder.transaction_id}, 数据库存的渠道ID:${dbChannelId}, 最终采用ID:${channelId}`);
-
-        const { getProviderByChannelId } = await import('../utils/paymentGateways');
-        let provider, credentials;
-        try {
-            const result = getProviderByChannelId(channelId);
-            provider = result.provider;
-            credentials = result.credentials;
-            console.log(`[${requestId}] 使用渠道 ${channelId} 的配置进行验签`);
-        } catch (error) {
-            console.error(`[${requestId}] 获取支付渠道配置失败:`, error);
-            // 降级到系统默认配置
-            const { selectProviderBySystemParam } = await import('../utils/paymentGateways');
-            const result = await selectProviderBySystemParam();
-            provider = result.provider;
-            credentials = result.credentials;
-            console.log(`[${requestId}] 降级使用系统默认配置进行验签`);
-        }
-
-        const verified = provider.verify ? provider.verify(body, credentials) : true;
-        if (!verified) {
-            console.error(`[${requestId}] 签名验证失败! 渠道ID: ${channelId}`);
-            setResponseStatus(evt, 200);
-            return 'fail';
-        }
-
-        console.log(`[${requestId}] 签名验证成功!`);
-
-        // 检查订单是否已经处理过
-        console.log(`[${requestId}] 检查订单处理状态:`, localOrder.payment_status);
-        if (localOrder.payment_status === 3) {
-            console.log(`[${requestId}] 订单已处理过:`, body.out_trade_no);
-            setResponseStatus(evt, 200);
-            return 'success';
-        }
-
-        // 验证金额
-        // 兼容两种格式：旧格式 money（元），众合支付新格式 amount（分）
-        console.log(`[${requestId}] 开始验证金额...`);
-        let notifyAmount: number;
-        if (body.amount !== undefined && body.money === undefined) {
-            // 众合支付格式：amount 单位为分
-            notifyAmount = parseInt(body.amount) / 100;
-        } else {
-            // 旧格式：money 单位为元
-            notifyAmount = parseFloat(body.money);
-        }
-        const orderAmount = parseFloat(String(localOrder.amount || 0));
-        console.log(`[${requestId}] 通知金额:`, notifyAmount, '订单金额:', orderAmount);
-
-        if (Math.abs(notifyAmount - orderAmount) > 0.01) {
-            console.error(`[${requestId}] 金额不匹配:`, { notify: notifyAmount, order: orderAmount });
-            setResponseStatus(evt, 200);
-            return 'fail';
-        }
-
-        console.log(`[${requestId}] 金额验证成功!`);
-
-        // 更新订单状态
-        console.log(`[${requestId}] 开始更新订单状态为成功...`);
-        console.log(`🔍 [第三方回调] 当前订单支付方式状态:`, {
-            transactionId: localOrder.transaction_id,
-            currentPaymentWay: localOrder.payment_way,
-            isPaymentWayEmpty: !localOrder.payment_way,
-            isPaymentWayUnknown: localOrder.payment_way === '未知',
-            callbackType: body.type || 'unknown',
-            callbackParams: body
-        });
-
-        // 修复支付方式字段
-        await fixPaymentWay(localOrder, body, requestId);
-
-        const currentTime = getCurrentFormattedTime();
-        console.log(`[${requestId}] 更新参数:`, {
-            transaction_id: localOrder.transaction_id,
-            status: 3,
-            currentTime,
-            trade_no: body.trade_no
-        });
-
-        await PaymentModel.updateOrderStatus(localOrder.transaction_id || '', 3, currentTime, currentTime, body.trade_no || body.tradeNo || '');
-        console.log(`[${requestId}] 订单状态更新完成!`);
-
-        // --- 支付路由 Redis 额度累加 ---
-        try {
-            const { getSystemParam } = await import('../utils/systemConfig');
-            const isRoutingEnabled = await getSystemParam('payment_routing_enabled', 'false');
-            if (isRoutingEnabled === 'true') {
-                const { getOrderRuleMapping, incrementRedisUsedQuota } = await import('../model/paymentRouting');
-                const ruleId = await getOrderRuleMapping(localOrder.transaction_id || '');
-                if (ruleId) {
-                    await incrementRedisUsedQuota(ruleId, orderAmount);
-                    console.log(`[${requestId}] 支付路由 Redis 额度已累加: 规则ID=${ruleId}, 金额=${orderAmount}`);
-                }
-            }
-        } catch (redisErr) {
-            console.error(`[${requestId}] 支付路由 Redis 额度累加失败:`, redisErr);
-        }
-        // --- End ---
-
-        // ========== 收银台支付特殊处理：平台币到账逻辑 ==========
-        console.log(`[${requestId}] 开始处理平台币到账...`);
-
-        try {
-            // 计算应该到账的平台币数量（按SystemParams系数，默认1:10）
-            const rateStr = await getSystemParam('ptb_exchange_rate', '10');
-            const rate = Math.max(1, parseFloat(rateStr) || 10);
-            const platformCoinsToAdd = orderAmount * rate;
-            console.log(`[${requestId}] 计算平台币到账数量: ${orderAmount}元 = ${platformCoinsToAdd}平台币`);
-
-            // 获取用户当前平台币余额
-            const user = await sql({
-                query: 'SELECT id, platform_coins FROM Users WHERE id = ?',
-                values: [localOrder.user_id],
-            }) as any[];
-
-            if (user.length === 0) {
-                console.error(`[${requestId}] 用户不存在:`, localOrder.user_id);
-                setResponseStatus(evt, 200);
-                return 'fail';
-            }
-
-            const currentPlatformCoins = parseFloat(user[0].platform_coins) || 0;
-
-            console.log(`[${requestId}] 平台币余额更新: ${currentPlatformCoins} + ${platformCoinsToAdd}`);
-
-            // 更新用户平台币余额（使用统一方法）
-            const updateResult = await UserModel.updatePlatformCoinsUnified(localOrder.user_id, platformCoinsToAdd, 3);
-            if (!updateResult.success) {
-                console.error(`[${requestId}] 平台币余额更新失败:`, updateResult.message);
-                setResponseStatus(evt, 200);
-                return 'fail';
-            }
-
-            const newPlatformCoins = updateResult.newBalance!;
-            console.log(`[${requestId}] 平台币余额更新成功!`);
-
-            // 同步记录到 PaymentRecords（平台币充值的余额变化）
-            try {
-                await PaymentModel.updateByTransactionId(localOrder.transaction_id || '', {
-                    ptb_before: currentPlatformCoins,
-                    ptb_change: platformCoinsToAdd,
-                    ptb_after: newPlatformCoins
-                } as any);
-                console.log(`[${requestId}] PaymentRecords 平台币变化已记录`, {
-                    before: currentPlatformCoins,
-                    change: platformCoinsToAdd,
-                    after: newPlatformCoins
-                });
-            } catch (e: any) {
-                console.warn(`[${requestId}] PaymentRecords 平台币变化记录失败(不影响到账):`, e?.message || e);
-            }
-
-            // 记录平台币充值日志
-            await sql({
-                query: 'INSERT INTO logs (log_type, log_content) VALUES (?, ?)',
-                values: [
-                    'platform_coin_recharge',
-                    `用户ID: ${localOrder.user_id}, 用户名: ${localOrder.wuid}, 充值金额: ${orderAmount}元, 到账平台币: ${platformCoinsToAdd}, 交易ID: ${localOrder.transaction_id}`
-                ],
-            });
-
-            console.log(`[${requestId}] 平台币充值日志记录成功!`);
-
-
-        } catch (platformCoinError: any) {
-            console.error(`[${requestId}] 平台币到账处理失败:`, platformCoinError);
-            // 平台币到账失败不影响支付回调的成功响应，但需要记录错误
-            await sql({
-                query: 'INSERT INTO logs (log_type, log_content) VALUES (?, ?)',
-                values: [
-                    'platform_coin_recharge_error',
-                    `用户ID: ${localOrder.user_id}, 交易ID: ${localOrder.transaction_id}, 错误: ${platformCoinError.message}`
-                ],
-            });
-        }
-
-        // ========== 月卡/终身卡激活检测 ==========
-        try {
-            const productName = String(localOrder.product_name || '');
-            const isMonthlyCard = productName.includes('月卡') || productName.includes('终身卡');
-            if (isMonthlyCard) {
-                const { activateCard, getCardByTransactionId, getBeijingDate } = await import('../model/monthlyCard');
-                const transId = localOrder.transaction_id || '';
-
-                // 防重：同一 transaction_id 只激活一次
-                const existingCard = await getCardByTransactionId(transId);
-                if (!existingCard) {
-                    const cardType = productName.includes('终身卡') ? 'lifetime' : 'monthly';
-                    const dailyCoins = cardType === 'lifetime' ? 500 : 648;
-                    const today = getBeijingDate();
-
-                    // 月卡：today + 29天（含今天共30天）；终身卡：NULL
-                    let expireDate: string | null = null;
-                    if (cardType === 'monthly') {
-                        const exp = new Date();
-                        exp.setTime(exp.getTime() + 8 * 60 * 60 * 1000 + 29 * 86400 * 1000);
-                        expireDate = exp.toISOString().slice(0, 10);
-                    }
-
-                    await activateCard({
-                        userId: localOrder.user_id!,
-                        cardType,
-                        dailyCoins,
-                        startDate: today,
-                        expireDate,
-                        purchaseAmount: orderAmount,
-                        transactionId: transId,
-                    });
-                    console.log(`[${requestId}] ✅ 月卡激活成功: type=${cardType}, userId=${localOrder.user_id}, expire=${expireDate || '永久'}`);
-                } else {
-                    console.log(`[${requestId}] ⚠️ 月卡已激活(重复回调), transaction_id=${transId}`);
-                }
-            }
-        } catch (cardErr: any) {
-            // 月卡激活失败不影响支付回调成功响应
-            console.error(`[${requestId}] 月卡激活失败(不影响回调):`, cardErr?.message);
-        }
-        // ========== END 月卡激活 ==========
-
-        const endTime = Date.now();
-        const processingTime = endTime - startTime;
-        console.log(`[${requestId}] === 收银台支付回调处理完成，返回success ===`);
-        console.log(`[${requestId}] 总处理时间: ${processingTime}ms`);
-        setResponseStatus(evt, 200);
-        return 'SUCCESS'; // 众合支付等第三方要求大写
-
-    } catch (error: any) {
-        const endTime = Date.now();
-        const processingTime = endTime - startTime;
-        console.error(`[${requestId}] 处理收银台支付通知失败:`, error);
-        console.error(`[${requestId}] 错误堆栈:`, error.stack);
-        console.error(`[${requestId}] 处理时间: ${processingTime}ms`);
-        setResponseStatus(evt, 200);
-        return 'fail';
-    }
+    return proxyPaymentNotifyToOpAdmin(evt, '/api/payment/cashier-notify');
 };
 
 // ========== 管理端辅助接口占位实现，避免路由引用为 undefined ==========

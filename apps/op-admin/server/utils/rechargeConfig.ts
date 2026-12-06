@@ -67,6 +67,25 @@ function needsReload(): boolean {
   }
 }
 
+// 解码配置文件内容（兼容 UTF-8 / UTF-8 BOM / UTF-16 LE / UTF-16 BE）
+export function decodeConfigBuffer(buf: Buffer): string {
+  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
+    return buf.subarray(2).toString('utf16le');
+  }
+  if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
+    const swapped = Buffer.allocUnsafe(buf.length - 2);
+    for (let i = 2; i + 1 < buf.length; i += 2) {
+      swapped[i - 2] = buf[i + 1];
+      swapped[i - 1] = buf[i];
+    }
+    return swapped.toString('utf16le');
+  }
+  if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) {
+    return buf.subarray(3).toString('utf-8');
+  }
+  return buf.toString('utf-8');
+}
+
 // 加载充值配置文件
 export function loadRechargeConfig(): RechargeConfigMap {
   try {
@@ -75,7 +94,7 @@ export function loadRechargeConfig(): RechargeConfigMap {
     }
 
     const configPath = getConfigFilePath();
-    const fileContent = fs.readFileSync(configPath, 'utf-8');
+    const fileContent = decodeConfigBuffer(fs.readFileSync(configPath));
     const config = JSON.parse(fileContent) as RechargeConfigMap;
     
     rechargeConfigCache = config;
