@@ -35,6 +35,8 @@ export default defineEventHandler(async (event) => {
       // 支付回调（仅这两类回调对外开放）
       path.startsWith('/api/payment/third-party-notify') ||
       path.startsWith('/api/payment/cashier-notify') ||
+      // 支付结果页 / 二维码页 / 客服支付页的脱敏订单状态查询（不含用户隐私字段）
+      path.startsWith('/api/payment/trans/') ||
       // 内部API（供后台脚本调用，无需认证）
       path.startsWith('/api/internal/') ||
       // 登录/注册/校验（对外开放以便登录流程）

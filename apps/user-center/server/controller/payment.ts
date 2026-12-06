@@ -1200,9 +1200,15 @@ function rsaVerifySHA256(publicKey: string, content: string, signatureBase64: st
 }
 
 export const getPaymentByTransId = defineEventHandler(async (event) => {
-    const transaction_id = event.context.params?.transaction_id ?? '';
+    const transaction_id = String(event.context.params?.transaction_id ?? '').trim();
     try {
-        const { userId } = await requireAuth(event);
+        if (!transaction_id || transaction_id.length > 128 || !/^[a-zA-Z0-9_-]+$/.test(transaction_id)) {
+            return {
+                code: 400,
+                data: null,
+            };
+        }
+
         const result = await PaymentModel.detailByTransId(transaction_id);
 
         if (!result) {
@@ -1212,16 +1218,22 @@ export const getPaymentByTransId = defineEventHandler(async (event) => {
             };
         }
 
-        if (Number(result.user_id) !== Number(userId)) {
-            throw createError({
-                status: 403,
-                message: '无权查看该订单',
-            });
-        }
+        // 支付成功页 / 二维码页 / 客服支付页可能由第三方支付跳转进入（无登录 Cookie），
+        // 仅返回收据展示所需的最小公开字段，严格剥离用户ID、余额、IP、角色等敏感信息。
+        const publicReceipt = {
+            transaction_id: result.transaction_id,
+            mch_order_id: result.mch_order_id || '',
+            product_name: result.product_name || '',
+            amount: result.amount,
+            payment_way: result.payment_way || '',
+            payment_status: result.payment_status,
+            created_at: result.created_at || null,
+            updated_at: result.callback_at || result.notify_at || result.created_at || null,
+        };
 
         return {
             code: 200,
-            data: result,
+            data: publicReceipt,
         };
     } catch (e: any) {
         throw createError({
