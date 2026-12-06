@@ -3322,17 +3322,25 @@ export const handleCashierPaymentNotify = async (evt: H3Event) => {
         }
 
 
-        // 查找本地订单 - 兼容众合支付(outTradeNo=transaction_id)和其他渠道(trade_no=mch_order_id)
+        // 查找本地订单 - 兼容众合支付(extParam/outTradeNo)及其他渠道(trade_no/out_trade_no/param)
+        const lookupOrderNos = Array.from(new Set(
+            [body.trade_no, body.out_trade_no, body.param]
+                .map((v) => String(v ?? '').trim())
+                .filter(Boolean)
+        ));
 
-        const result = await sql({
-            query: 'SELECT * FROM PaymentRecords WHERE transaction_id = ? OR mch_order_id = ? LIMIT 1',
-            values: [body.trade_no, body.trade_no]
-        }) as any[];
-
-        const localOrder = result.length > 0 ? result[0] : null;
+        let localOrder: any = null;
+        if (lookupOrderNos.length > 0) {
+            const placeholders = lookupOrderNos.map(() => '?').join(', ');
+            const result = await sql({
+                query: `SELECT * FROM PaymentRecords WHERE transaction_id IN (${placeholders}) OR mch_order_id IN (${placeholders}) LIMIT 1`,
+                values: [...lookupOrderNos, ...lookupOrderNos]
+            }) as any[];
+            localOrder = result.length > 0 ? result[0] : null;
+        }
 
         if (!localOrder) {
-            console.error(`[${requestId}] 订单不存在, trade_no:`, body.trade_no);
+            console.error(`[${requestId}] 订单不存在, lookupOrderNos:`, lookupOrderNos);
             setResponseStatus(evt, 200);
             return 'fail';
         }

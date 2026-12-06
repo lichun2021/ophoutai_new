@@ -1,4 +1,5 @@
-import { sql } from '../db';
+import type { RowDataPacket } from 'mysql2/promise';
+import { pool, sql } from '../db';
 import { getRedisCluster } from '../utils/redis-cluster';
 import type { ServerlistConfig } from '../utils/serverlist';
 
@@ -11,7 +12,7 @@ export interface GameServerConfig {
   bname: string;       // 数据库名，例如 game_1
   dbuser: string;      // MySQL 用户
   dbpass: string;      // MySQL 密码
-  serverlist_config?: ServerlistConfig | string | null; // OP 区服配置，与运营接口地址独立
+  serverlist_config?: Partial<ServerlistConfig> | string | null; // OP 区服配置，与运营接口地址独立
   is_active?: number;  // 1=启用 0=停用
   allow_cdk_redeem?: number;  // 1=允许CDK领取 0=不允许
   count_online?: number; // 1=计入在线统计 0=忽略（合服共用接口时可关闭）
@@ -30,6 +31,154 @@ function hydrateServer(row: any): GameServerConfig {
 function serializeServerlistConfig(value: GameServerConfig['serverlist_config']): string | null {
   if (value == null) return null;
   return JSON.stringify(typeof value === 'string' ? JSON.parse(value) : value);
+}
+
+export interface WorldDirectoryEntry {
+  server_id: number;
+  name: string;
+  game_db: string;
+  fighting_db: string;
+}
+
+function parseServerlistConfigObject(value: unknown): Record<string, unknown> | null {
+  let source = value;
+  if (typeof source === 'string') {
+    if (!source.trim()) return null;
+    try {
+      source = JSON.parse(source);
+    } catch {
+      return null;
+    }
+  }
+  if (!source || typeof source !== 'object' || Array.isArray(source)) return null;
+  return source as Record<string, unknown>;
+}
+
+function readStoredDbKey(config: Record<string, unknown> | null, key: 'game_db' | 'fighting_db'): string {
+  const raw = config?.[key];
+  return typeof raw === 'string' ? raw.trim() : '';
+}
+
+function toWorldDirectoryEntry(row: { server_id: number; name: string; serverlist_config?: unknown }): WorldDirectoryEntry {
+  const config = parseServerlistConfigObject(row.serverlist_config);
+  return {
+    server_id: row.server_id,
+    name: row.name,
+    game_db: readStoredDbKey(config, 'game_db'),
+    fighting_db: readStoredDbKey(config, 'fighting_db'),
+  };
+}
+
+export async function listWorldDirectory(): Promise<WorldDirectoryEntry[]> {
+  const rows = await sql({
+    query: 'SELECT server_id, name, serverlist_config FROM GameServers WHERE server_id IS NOT NULL ORDER BY server_id ASC'
+  }) as { server_id: number; name: string; serverlist_config?: unknown }[];
+  return rows.map(toWorldDirectoryEntry);
+}
+
+// Keep a concurrent edit or another publish from overtaking this saved config while Inter acknowledges it.
+export async function withWorldDirectoryEntry<T>(serverId: number, publish: (row?: WorldDirectoryEntry) => Promise<T>): Promise<T> {
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [rows] = await connection.execute<(RowDataPacket & { server_id: number; name: string; serverlist_config?: unknown })[]>(
+      'SELECT server_id, name, serverlist_config FROM GameServers WHERE server_id = ? FOR UPDATE', [serverId],
+    );
+    const result = await publish(rows[0] ? toWorldDirectoryEntry(rows[0]) : undefined);
+    await connection.commit();
+    return result;
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
+export async function createWorldEntry(serverId: number, name: string, gameDb: string, fightingDb: string): Promise<void> {
+  await createServer({
+    server_id: serverId, name,
+    webhost: '', dbip: '', bname: '', dbuser: '', dbpass: '',
+    serverlist_config: { game_db: gameDb, fighting_db: fightingDb },
+    is_active: 0, allow_cdk_redeem: 0, count_online: 0
+  });
+  await clearCacheByWorldId(serverId);
+}
+
+export async function updateWorldEntry(
+  serverId: number,
+  expected: { name: string; game_db: string; fighting_db: string },
+  next: { name: string; game_db: string; fighting_db: string },
+): Promise<'updated' | 'missing' | 'conflict' | 'db_required'> {
+  const connection = await pool.getConnection();
+  let committed = false;
+  try {
+    await connection.beginTransaction();
+    const [rows] = await connection.execute<(RowDataPacket & { server_id: number; name: string; serverlist_config?: unknown })[]>(
+      'SELECT server_id, name, serverlist_config FROM GameServers WHERE server_id = ? FOR UPDATE', [serverId],
+    );
+    const row = rows[0];
+    if (!row) {
+      await connection.rollback();
+      return 'missing';
+    }
+    const current = toWorldDirectoryEntry(row);
+    const matchesExpected = current.name === expected.name &&
+      current.game_db === expected.game_db &&
+      current.fighting_db === expected.fighting_db;
+    const alreadyTarget = current.name === next.name &&
+      current.game_db === next.game_db &&
+      current.fighting_db === next.fighting_db;
+    if (!matchesExpected) {
+      await connection.rollback();
+      return alreadyTarget ? 'updated' : 'conflict';
+    }
+    if ((!next.game_db || !next.fighting_db) && (current.game_db || current.fighting_db)) {
+      await connection.rollback();
+      return 'db_required';
+    }
+    if (!alreadyTarget) {
+      if (next.game_db && next.fighting_db) {
+        const existingConfig = parseServerlistConfigObject(row.serverlist_config);
+        const mergedConfig = { ...(existingConfig || {}), game_db: next.game_db, fighting_db: next.fighting_db };
+        await connection.execute(
+          'UPDATE GameServers SET name = ?, serverlist_config = ?, updated_at = NOW() WHERE server_id = ?',
+          [next.name, JSON.stringify(mergedConfig), serverId],
+        );
+      } else {
+        await connection.execute(
+          'UPDATE GameServers SET name = ?, updated_at = NOW() WHERE server_id = ?',
+          [next.name, serverId],
+        );
+      }
+    }
+    await connection.commit();
+    committed = true;
+  } catch (error) {
+    if (!committed) await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+  await clearCacheByWorldId(serverId);
+  return 'updated';
+}
+
+export async function renameWorldEntry(serverId: number, expectedName: string, name: string): Promise<'renamed' | 'missing' | 'conflict'> {
+  const result = await sql({
+    query: 'UPDATE GameServers SET name = ? WHERE server_id = ? AND BINARY name = BINARY ?',
+    values: [name, serverId, expectedName]
+  }) as { affectedRows: number };
+  if (!result.affectedRows) {
+    const rows = await sql({
+      query: 'SELECT name FROM GameServers WHERE server_id = ? LIMIT 1',
+      values: [serverId]
+    }) as { name: string }[];
+    if (!rows.length) return 'missing';
+    if (rows[0].name !== name) return 'conflict';
+  }
+  await clearCacheByWorldId(serverId);
+  return 'renamed';
 }
 
 export async function listAll(): Promise<GameServerConfig[]> {

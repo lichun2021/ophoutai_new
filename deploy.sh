@@ -31,8 +31,8 @@ OP_PM2_NAME="op-admin"
 
 # SSH/SCP 公共选项：保活 + 连接超时
 # ssh 用小写 -p 指定端口，scp 用大写 -P
-SSH_OPTS=(-p "$SSH_PORT" -i "$SSH_KEY" -o IdentitiesOnly=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=6 -o ConnectTimeout=15)
-SCP_OPTS=(-P "$SSH_PORT" -i "$SSH_KEY" -o IdentitiesOnly=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=6 -o ConnectTimeout=15)
+SSH_OPTS=(-p "$SSH_PORT" -i "$SSH_KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=6 -o ConnectTimeout=15)
+SCP_OPTS=(-P "$SSH_PORT" -i "$SSH_KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=6 -o ConnectTimeout=15)
 # =================================================
 
 # 颜色输出

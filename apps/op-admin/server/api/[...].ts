@@ -1281,12 +1281,11 @@ router.post('/gm/send-mail', adminWrap(GMCtrl.sendMail, 'GM发送邮件'));
 
 router.get('/admin/gm-operation-logs', adminWrap(GmLogsCtrl.listLogs, 'GM操作日志查询'));
 
-// ========== GameServers 配置接口 ==========
-router.get('/admin/servers', adminWrap(ServerCfgCtrl.list, '服务器配置列表'));
-router.post('/admin/servers/create', adminWrap(ServerCfgCtrl.create, '服务器配置创建'));
-router.post('/admin/servers/update', adminWrap(ServerCfgCtrl.update, '服务器配置更新'));
-router.post('/admin/servers/remove', adminWrap(ServerCfgCtrl.remove, '服务器配置删除'));
-router.post('/admin/servers/publish', adminWrap(ServerCfgCtrl.publish, '向 OP 发布区服配置'));
+router.get('/admin/servers', adminWrap(ServerCfgCtrl.list, '区服列表'));
+router.post('/admin/servers/create', adminWrap(ServerCfgCtrl.create, '新建区服'));
+router.post('/admin/servers/update', adminWrap(ServerCfgCtrl.update, '编辑区服'));
+router.post('/admin/servers/rename', adminWrap(ServerCfgCtrl.rename, '区服改名'));
+router.post('/admin/servers/publish', adminWrap(ServerCfgCtrl.publish, '发布区服名单到 OP'));
 
 /**
  * 获取游戏服状态（注册数/在线数）

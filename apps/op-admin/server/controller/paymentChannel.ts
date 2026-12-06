@@ -51,35 +51,44 @@ export const getAllPaymentChannels = async (evt: H3Event) => {
 export const switchPaymentChannel = async (evt: H3Event) => {
     try {
         const body = await readBody(evt);
-        const { channel_id } = body;
-        
-        if (!channel_id) {
+        const channelId = String(body?.channel_id ?? '').trim();
+
+        if (!channelId) {
             throw createError({
                 statusCode: 400,
                 message: '缺少渠道ID'
             });
         }
-        
+
         // 验证渠道是否存在
-        const { gatewayParamSets } = await import('../utils/paymentGateways');
-        if (!gatewayParamSets[channel_id]) {
+        if (!gatewayParamSets[channelId]) {
             throw createError({
                 statusCode: 404,
                 message: '渠道不存在'
             });
         }
-        
-        // 更新系统参数
-        const { sql } = await import('../db');
-        await sql({
-            query: 'UPDATE SystemParams SET content = ? WHERE `key` = ?',
-            values: [channel_id, 'payment']
-        });
-        
+
+        // 更新系统参数：若 SystemParams 尚未存在 payment 行则自动插入，避免静默更新 0 行导致回退默认渠道 1
+        const existing = await sql({
+            query: 'SELECT id FROM SystemParams WHERE `key` = ? LIMIT 1',
+            values: ['payment']
+        }) as any[];
+        if (existing.length > 0) {
+            await sql({
+                query: 'UPDATE SystemParams SET content = ? WHERE `key` = ?',
+                values: [channelId, 'payment']
+            });
+        } else {
+            await sql({
+                query: 'INSERT INTO SystemParams (`key`, content) VALUES (?, ?)',
+                values: ['payment', channelId]
+            });
+        }
+
         return {
             code: 200,
-            data: { channel_id },
-            message: `已切换到渠道 ${channel_id}`
+            data: { channel_id: channelId },
+            message: `已切换到渠道 ${channelId}`
         };
     } catch (error: any) {
         console.error('切换支付渠道失败:', error);

@@ -1,4 +1,5 @@
 import { defineEventHandler, getRequestURL, getCookie, setResponseStatus, sendRedirect, createError, getHeader } from 'h3';
+import { shouldDenyDirectAdminAccess } from '@quantum/shared/server/utils/directAdminAccess';
 import { verifyAdminSession } from '../utils/auth';
 
 // 服务端中间件：拦截受保护的页面路由（不拦 /sdkapi/** 与公开页）
@@ -8,6 +9,9 @@ export default defineEventHandler(async (event) => {
   const rawPath = url.pathname || '/';
   // 统一去掉结尾斜杠，避免 /game-list/ 绕过精确匹配
   const path = (rawPath.replace(/\/+$/, '') || '/');
+  if (shouldDenyDirectAdminAccess(event.node.req.socket, path)) {
+    throw createError({ statusCode: 403, statusMessage: 'Admin access requires the HTTPS gateway' });
+  }
   const host = String(getHeader(event, 'host') || '').toLowerCase();
 
   // 域名级别拦截：cashier 域名不允许访问后台登录与GM接口

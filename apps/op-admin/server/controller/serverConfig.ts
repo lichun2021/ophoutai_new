@@ -1,196 +1,164 @@
-import { H3Event, readBody, getQuery, createError } from 'h3';
-import { listAll, getById, createServer, updateServer, removeServer } from '../model/gameServers';
+import { createError, readBody, type H3Event } from 'h3';
+import {
+  createWorldEntry,
+  listWorldDirectory,
+  renameWorldEntry,
+  updateWorldEntry,
+  withWorldDirectoryEntry,
+} from '../model/gameServers';
+import { publishWorldDirectoryEntry } from '../utils/opServerConfigPublish';
 import { requireGMPermission } from './gm';
-import { publishOpServerConfig } from '../utils/opServerConfigPublish';
-import { applyWorldConfigFields, normalizeOpWorldConfig, normalizeServerlistConfig, toWorldConfigFields, WORLD_CONFIG_FIELDS } from '../utils/serverlist';
 
-const WORLD_CONFIG_INPUT_FIELDS = [...WORLD_CONFIG_FIELDS, 'wssurl', 'wss'];
+const DB_KEY_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const API_SIGN_FIELDS = new Set(['ts', 'nonce', 'sign', '__signed']);
 
-const worldId = (value: unknown): number => {
-  const raw = String(value ?? '').trim();
-  const parsed = Number(raw);
-  if (!/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(parsed) || parsed > 2147483647) {
-    throw createError({ statusCode: 400, message: '请填写有效的游戏区服ID' });
+function invalid(message: string) {
+  return createError({ statusCode: 400, message });
+}
+
+function readName(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim() || value.length > 100) {
+    throw invalid('区服名称须为 1 至 100 个字符');
   }
-  return parsed;
-};
+  return value;
+}
 
-const interfaceUrl = (value: unknown): string => {
-  const raw = String(value ?? '').trim();
-  if (!raw) return '';
-  try {
-    const url = new URL(raw);
-    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash || url.pathname !== '/') throw new Error();
-    const result = url.toString().replace(/\/$/, '');
-    if (result.length > 255) throw new Error();
-    return result;
-  } catch {
-    throw createError({ statusCode: 400, message: '运营接口地址需为 http://主机:端口 或 https://域名，不含账号或具体路径' });
+function readDbKey(value: unknown, label: string, allowEmpty = false): string {
+  if (typeof value !== 'string') {
+    throw invalid(`${label}须为 1 至 64 位字母、数字、下划线或短横线`);
   }
-};
+  const trimmed = value.trim();
+  if (!trimmed) {
+    if (allowEmpty) return '';
+    throw invalid(`请填写${label}`);
+  }
+  if (!DB_KEY_PATTERN.test(trimmed) || FORBIDDEN_KEYS.has(trimmed)) {
+    throw invalid(`${label}须为 1 至 64 位字母、数字、下划线或短横线`);
+  }
+  return trimmed;
+}
 
-const flag = (value: unknown, fallback: number): number => {
-  if (value === undefined) return fallback;
-  if (value === 0 || value === '0' || value === false) return 0;
-  if (value === 1 || value === '1' || value === true) return 1;
-  throw createError({ statusCode: 400, message: '状态值只能为0或1' });
-};
+function readExpectedDbKey(value: unknown, label: string): string {
+  if (typeof value !== 'string') {
+    throw invalid(`${label}快照无效，请刷新列表后重试`);
+  }
+  return value;
+}
 
-const serverName = (value: unknown): string => {
-  const name = String(value ?? '').trim();
-  if (!name || name.length > 100) throw createError({ statusCode: 400, message: '区服名称不能为空且最多100个字符' });
-  return name;
-};
+async function readWorld(event: H3Event, fields: string[]) {
+  const body = await readBody(event);
+  if (!body || typeof body !== 'object' || Array.isArray(body) ||
+      Object.keys(body).some(key => !fields.includes(key) && !API_SIGN_FIELDS.has(key))) {
+    throw invalid('区服列表只接受区服 ID、名称和数据库配置，请刷新页面后重试');
+  }
+  if (!Number.isInteger(body.server_id) || body.server_id < 1 || body.server_id > 2147483647) {
+    throw invalid('请填写有效的游戏区服 ID');
+  }
+  return {
+    serverId: body.server_id as number,
+    name: body.name,
+    gameDb: body.game_db,
+    fightingDb: body.fighting_db,
+    expectedName: body.expectedName,
+    expectedGameDb: body.expectedGameDb,
+    expectedFightingDb: body.expectedFightingDb,
+  };
+}
 
-const clientListConfig = (value: unknown) => {
+export async function list(event: H3Event) {
+  await requireGMPermission(event);
+  return { success: true, data: await listWorldDirectory() };
+}
+
+export async function create(event: H3Event) {
+  await requireGMPermission(event);
+  const { serverId, name, gameDb, fightingDb } = await readWorld(event, ['server_id', 'name', 'game_db', 'fighting_db']);
+  const newName = readName(name).trim();
+  const parsedGameDb = readDbKey(gameDb, '游戏数据库');
+  const parsedFightingDb = readDbKey(fightingDb, '战斗数据库');
   try {
-    return normalizeServerlistConfig(value);
+    await createWorldEntry(serverId, newName, parsedGameDb, parsedFightingDb);
   } catch (error: any) {
-    throw createError({ statusCode: 400, message: error?.message || '客户端服务器列表配置无效' });
+    if (error?.code === 'ER_DUP_ENTRY') {
+      throw createError({ statusCode: 409, message: '区服 ID 已存在，请刷新列表' });
+    }
+    throw error;
   }
-};
+  return { success: true };
+}
 
-const worldFieldsConfig = (base: unknown, input: Record<string, unknown>) => {
-  try {
-    return applyWorldConfigFields(base, input);
-  } catch (error) {
-    throw createError({ statusCode: 400, message: error instanceof Error ? error.message : '区服配置无效' });
+export async function update(event: H3Event) {
+  await requireGMPermission(event);
+  const {
+    serverId,
+    name,
+    gameDb,
+    fightingDb,
+    expectedName,
+    expectedGameDb,
+    expectedFightingDb,
+  } = await readWorld(event, ['server_id', 'name', 'game_db', 'fighting_db', 'expectedName', 'expectedGameDb', 'expectedFightingDb']);
+
+  const parsedExpectedName = readName(expectedName);
+  const parsedExpectedGameDb = readExpectedDbKey(expectedGameDb, '游戏数据库');
+  const parsedExpectedFightingDb = readExpectedDbKey(expectedFightingDb, '战斗数据库');
+  const newName = readName(name).trim();
+  const parsedGameDb = readDbKey(gameDb, '游戏数据库', true);
+  const parsedFightingDb = readDbKey(fightingDb, '战斗数据库', true);
+
+  if (Boolean(parsedGameDb) !== Boolean(parsedFightingDb)) {
+    throw invalid('游戏数据库和战斗数据库须同时填写');
   }
-};
-
-const listWorldFields = (value: unknown) => {
-  try {
-    return toWorldConfigFields(value);
-  } catch {
-    return toWorldConfigFields(null);
+  if (!parsedGameDb && (parsedExpectedGameDb || parsedExpectedFightingDb)) {
+    throw invalid('请填写游戏数据库和战斗数据库');
   }
-};
 
-export const list = async (evt: H3Event) => {
-  await requireGMPermission(evt);
-  try {
-    const rows = await listAll();
+  const result = await updateWorldEntry(
+    serverId,
+    { name: parsedExpectedName, game_db: parsedExpectedGameDb, fighting_db: parsedExpectedFightingDb },
+    { name: newName, game_db: parsedGameDb, fighting_db: parsedFightingDb },
+  );
+  if (result === 'missing') throw createError({ statusCode: 404, message: '区服不存在，请刷新列表' });
+  if (result === 'conflict') throw createError({ statusCode: 409, message: '区服信息已变更，请刷新列表后重试' });
+  if (result === 'db_required') throw invalid('请填写游戏数据库和战斗数据库');
+  return { success: true };
+}
+
+export async function rename(event: H3Event) {
+  await requireGMPermission(event);
+  const { serverId, name, expectedName } = await readWorld(event, ['server_id', 'name', 'expectedName']);
+  const result = await renameWorldEntry(serverId, readName(expectedName), readName(name).trim());
+  if (result === 'missing') throw createError({ statusCode: 404, message: '区服不存在，请刷新列表' });
+  if (result === 'conflict') throw createError({ statusCode: 409, message: '区服名称已变更，请刷新列表后重试' });
+  return { success: true };
+}
+
+export async function publish(event: H3Event) {
+  await requireGMPermission(event);
+  const { serverId, expectedName, expectedGameDb, expectedFightingDb } = await readWorld(
+    event,
+    ['server_id', 'expectedName', 'expectedGameDb', 'expectedFightingDb'],
+  );
+  const name = readName(expectedName);
+  const gameDb = readExpectedDbKey(expectedGameDb, '游戏数据库');
+  const fightingDb = readExpectedDbKey(expectedFightingDb, '战斗数据库');
+  return withWorldDirectoryEntry(serverId, async row => {
+    if (!row) throw createError({ statusCode: 404, message: '区服不存在，请刷新列表' });
+    if (row.name !== name || row.game_db !== gameDb || row.fighting_db !== fightingDb) {
+      throw createError({ statusCode: 409, message: '区服信息已变更，请刷新列表后再发布' });
+    }
+    if (Boolean(row.game_db) !== Boolean(row.fighting_db)) {
+      throw invalid('游戏数据库和战斗数据库须同时配置，请先编辑完善后再发布');
+    }
+    const databases = row.game_db ? { game_db: row.game_db, fighting_db: row.fighting_db } : undefined;
+    await publishWorldDirectoryEntry(row.server_id, row.name, databases);
     return {
       success: true,
-      data: rows.map(row => {
-        const stored = row.serverlist_config;
-        const fields = listWorldFields(stored);
-        const wssurl = fields.wsurl;
-        return {
-          ...row,
-          _id: row.server_id ?? null,
-          n: row.name,
-          serverlist_config: wssurl !== undefined && stored && typeof stored === 'object'
-            ? { ...stored, wssurl, wsurl: wssurl }
-            : stored,
-          ...fields,
-          wssurl,
-        };
-      }),
+      server_id: row.server_id,
+      name: row.name,
+      game_db: row.game_db,
+      fighting_db: row.fighting_db,
     };
-  } catch (e: any) {
-    return { success: false, message: e?.message || '获取失败' };
-  }
-};
-
-export const create = async (evt: H3Event) => {
-  await requireGMPermission(evt);
-  const body = (await readBody(evt)) || {};
-  const { server_id = body._id, name = body.n, webhost, dbip, bname, dbuser, dbpass, is_active, count_online, allow_cdk_redeem, serverlist_config } = body;
-  const parsedServerId = worldId(server_id);
-  const parsedName = serverName(name);
-  const parsedWebhost = interfaceUrl(webhost);
-  const active = flag(is_active, 1);
-  const cdk = flag(allow_cdk_redeem, 0);
-  const online = flag(count_online, 0);
-  const clientConfig = WORLD_CONFIG_INPUT_FIELDS.some(field => Object.hasOwn(body, field))
-    ? worldFieldsConfig(serverlist_config, body)
-    : serverlist_config == null ? null : clientListConfig(serverlist_config);
-  try {
-    await createServer({
-      server_id: parsedServerId,
-      name: parsedName,
-      webhost: parsedWebhost,
-      dbip: String(dbip ?? ''),
-      bname: String(bname ?? ''),
-      dbuser: String(dbuser ?? ''),
-      dbpass: String(dbpass ?? ''),
-      serverlist_config: clientConfig,
-      is_active: active,
-      allow_cdk_redeem: cdk,
-      count_online: online
-    });
-    return { success: true };
-  } catch (e: any) {
-    return { success: false, message: e?.message || '创建失败' };
-  }
-};
-
-export const update = async (evt: H3Event) => {
-  await requireGMPermission(evt);
-  const q = getQuery(evt);
-  const id = worldId(q.id);
-  const body = (await readBody(evt)) || {};
-  const { _id, n, ...payload } = body;
-  if (payload.server_id === undefined && _id !== undefined) payload.server_id = _id;
-  if (payload.name === undefined && n !== undefined) payload.name = n;
-  if (payload.server_id !== undefined) payload.server_id = worldId(payload.server_id);
-  if (payload.name !== undefined) payload.name = serverName(payload.name);
-  if (payload.webhost !== undefined) payload.webhost = interfaceUrl(payload.webhost);
-  if (payload.is_active !== undefined) payload.is_active = flag(payload.is_active, 1);
-  if (payload.allow_cdk_redeem !== undefined) payload.allow_cdk_redeem = flag(payload.allow_cdk_redeem, 0);
-  if (payload.count_online !== undefined) payload.count_online = flag(payload.count_online, 0);
-  try {
-    if (WORLD_CONFIG_INPUT_FIELDS.some(field => Object.hasOwn(body, field))) {
-      let config = payload.serverlist_config;
-      if (config === undefined) {
-        const row = await getById(id);
-        if (!row) throw createError({ statusCode: 404, message: '区服不存在' });
-        config = row.serverlist_config;
-      }
-      payload.serverlist_config = worldFieldsConfig(config, body);
-      for (const field of WORLD_CONFIG_INPUT_FIELDS) delete payload[field];
-    } else if (payload.serverlist_config != null) {
-      payload.serverlist_config = clientListConfig(payload.serverlist_config);
-    }
-    await updateServer(id, payload);
-    return { success: true };
-  } catch (e: any) {
-    if (e?.statusCode === 400 || e?.statusCode === 404) throw e;
-    return { success: false, message: e?.message || '更新失败' };
-  }
-};
-
-export const remove = async (evt: H3Event) => {
-  await requireGMPermission(evt);
-  const q = getQuery(evt);
-  const id = worldId(q.id);
-  try {
-    await removeServer(id);
-    return { success: true };
-  } catch (e: any) {
-    return { success: false, message: e?.message || '删除失败' };
-  }
-};
-
-export const publish = async (evt: H3Event) => {
-  await requireGMPermission(evt);
-  const body = await readBody(evt);
-  const id = worldId(body?.id);
-  const expectedServerId = worldId(body?.expectedServerId);
-  const row = await getById(id);
-  if (!row) throw createError({ statusCode: 404, message: '区服不存在' });
-  if (row.server_id !== expectedServerId) {
-    throw createError({ statusCode: 409, message: '游戏区服 ID 已变更，请刷新列表后重新发布' });
-  }
-  let config;
-  try {
-    config = normalizeOpWorldConfig({ _id: row.server_id, n: row.name, ...toWorldConfigFields(row.serverlist_config) });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : '字段无效';
-    throw createError({ statusCode: 400, message: `请完善并保存区服配置，${message}` });
-  }
-  await publishOpServerConfig(config);
-  return { success: true, id, server_id: config._id, message: `已向 OP 发布区服 ${config._id}` };
-};
-
+  });
+}

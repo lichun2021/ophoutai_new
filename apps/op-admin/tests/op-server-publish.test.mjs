@@ -12,7 +12,7 @@ const { outputFiles } = await require('esbuild').build({
 const bundle = new Module(filename);
 bundle.paths = Module._nodeModulePaths(fileURLToPath(new URL('..', import.meta.url)));
 bundle._compile(outputFiles[0].text, filename);
-const { publishOpServerConfig } = bundle.exports;
+const { publishOpServerConfig, publishWorldDirectoryEntry } = bundle.exports;
 
 const url = 'https://op.example.test/v2/game_world/publish?env=1';
 const token = 'ab'.repeat(32);
@@ -53,6 +53,102 @@ function configure(context, overrides = {}) {
     });
   }
 }
+
+function directoryCredential(context, value = '12'.repeat(32)) {
+  return context.mock.method(require('node:fs/promises'), 'readFile', async (path, encoding) => {
+    assert.equal(path, '/etc/op-world-directory/token');
+    assert.equal(encoding, 'utf8');
+    return value;
+  });
+}
+
+test('directory publication uses only the dedicated route, credential, ID, saved name, and database keys', async context => {
+  configure(context, interSettings);
+  const credential = '12'.repeat(32);
+  directoryCredential(context, credential + '\n');
+  const fetchMock = context.mock.method(globalThis, 'fetch', async () => Response.json({
+    code: 200, result: { reloaded: true, world: { _id: 112, n: '二区', game_db: 'gameDb1', fighting_db: 'fightingDb1' } },
+  }));
+  await publishWorldDirectoryEntry(112, '二区', { game_db: 'gameDb1', fighting_db: 'fightingDb1' });
+  assert.equal(fetchMock.mock.callCount(), 1);
+  const [target, request] = fetchMock.mock.calls[0].arguments;
+  assert.equal(target.href, interBase + '/v2/Inter/World/publish_directory');
+  assert.equal(request.method, 'POST');
+  assert.equal(request.redirect, 'error');
+  assert.deepEqual(request.headers, { 'Content-Type': 'application/x-www-form-urlencoded' });
+  assert.deepEqual(Object.fromEntries(request.body), {
+    code: credential,
+    world: '{"_id":112,"n":"二区","game_db":"gameDb1","fighting_db":"fightingDb1"}',
+  });
+
+  // Legacy rename-only call omits databases and still verifies _id and n.
+  fetchMock.mock.mockImplementationOnce(async () => Response.json({
+    code: 200, result: { reloaded: true, world: { _id: 1, n: '一区' } },
+  }));
+  await publishWorldDirectoryEntry(1, '一区');
+  assert.deepEqual(Object.fromEntries(fetchMock.mock.calls[1].arguments[1].body), {
+    code: credential,
+    world: '{"_id":1,"n":"一区"}',
+  });
+});
+
+test('a scoped denial, database errors, a concurrent change and an unconfirmed write are distinguishable', async context => {
+  configure(context, interSettings);
+  directoryCredential(context);
+  const responses = [
+    [403, Response.json({code:200, result:{reloaded:false,error:'directory_forbidden'}})],
+    [403, Response.json({code:403, msg:'do-not-echo'})],
+    [403, new Response(null, {status:401})],
+    [400, Response.json({code:200, result:{reloaded:false,error:'directory_db_required'}})],
+    [400, Response.json({code:200, result:{reloaded:false,error:'directory_db_invalid'}})],
+    [409, Response.json({code:200, result:{reloaded:false,error:'directory_db_immutable'}})],
+    [409, Response.json({code:200, result:{reloaded:false,error:'directory_conflict'}})],
+    [409, Response.json({code:409})],
+    [502, Response.json({code:202, msg:'do-not-echo'})],
+    [502, Response.json({code:200, result:{reloaded:false,world:{_id:1,n:'一区',game_db:'gameDb',fighting_db:'fightingDb'}}})],
+    [502, Response.json({code:200, result:{reloaded:true,world:{_id:2,n:'一区',game_db:'gameDb',fighting_db:'fightingDb'}}})],
+    [502, Response.json({code:200, result:{reloaded:true,world:{_id:1,n:'旧名',game_db:'gameDb',fighting_db:'fightingDb'}}})],
+    [502, Response.json({code:200, result:{reloaded:true,world:{_id:1,n:'一区',game_db:'gameDb2',fighting_db:'fightingDb'}}})],
+    [502, Response.json({code:200, result:{reloaded:true,world:{_id:1,n:'一区',game_db:'gameDb'}}})],
+    [502, new Response('not JSON')],
+  ];
+  const fetchMock = context.mock.method(globalThis, 'fetch', async () => { throw Error('do-not-echo'); });
+  for (const [status, response] of responses) {
+    fetchMock.mock.mockImplementationOnce(async () => response);
+    await assert.rejects(
+      publishWorldDirectoryEntry(1, '一区', { game_db: 'gameDb', fighting_db: 'fightingDb' }),
+      error => error.statusCode === status && !error.message.includes('do-not-echo'),
+    );
+  }
+  await assert.rejects(publishWorldDirectoryEntry(1, '一区', { game_db: 'gameDb', fighting_db: 'fightingDb' }), {statusCode:502});
+  assert.equal(fetchMock.mock.callCount(), responses.length + 1);
+});
+
+test('directory credentials are not sent when URL, token, or database keys are invalid and never fall back to old keys', async context => {
+  for (const base of ['http://198.51.100.1', 'http://inter.example.test', 'http://0xc0a87b01', 'https://user@op.example.test',
+    'https://op.example.test/a/..', 'https://op.example.test/?', 'https://op.example.test/#', 'ftp://op.example.test']) {
+    await context.test(base, async fixture => {
+      configure(fixture, {...interSettings, GM_INTER_BASE_URL:base});
+      const read = directoryCredential(fixture);
+      const send = fixture.mock.method(globalThis, 'fetch', async () => { throw Error('unexpected'); });
+      await assert.rejects(publishWorldDirectoryEntry(1, '一区'), {statusCode:503});
+      assert.equal(read.mock.callCount(), 0);
+      assert.equal(send.mock.callCount(), 0);
+    });
+  }
+  configure(context, interSettings);
+  const readInvalidDb = directoryCredential(context);
+  const sendInvalidDb = context.mock.method(globalThis, 'fetch', async () => { throw Error('unexpected'); });
+  for (const bad of [{ game_db: '', fighting_db: 'fightingDb' }, { game_db: 'gameDb', fighting_db: '__proto__' }]) {
+    await assert.rejects(publishWorldDirectoryEntry(1, '一区', bad), { statusCode: 400 });
+  }
+  assert.equal(readInvalidDb.mock.callCount(), 0);
+  assert.equal(sendInvalidDb.mock.callCount(), 0);
+
+  directoryCredential(context, '');
+  await assert.rejects(publishWorldDirectoryEntry(1, '一区'), {statusCode:503});
+  assert.equal(sendInvalidDb.mock.callCount(), 0);
+});
 
 test('publishes the native document and requires an acknowledgement of its applied fields', async context => {
   configure(context);

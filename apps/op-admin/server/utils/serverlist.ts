@@ -2,8 +2,6 @@ import { isIP } from 'node:net';
 
 export interface ServerlistConfig {
   enabled: boolean;
-  host: string;
-  port: number | null;
   status: number;
   visible: 0 | 1;
   maintain: 0 | 1;
@@ -35,8 +33,6 @@ type WorldConfigField = typeof WORLD_CONFIG_FIELDS[number];
 
 const DEFAULT_CONFIG: ServerlistConfig = {
   enabled: false,
-  host: '',
-  port: null,
   status: 1,
   visible: 1,
   maintain: 0,
@@ -142,19 +138,36 @@ function wsurlInput(input: Record<string, unknown>): unknown {
 }
 
 function wsurlValue(input: unknown): string {
-  const error = 'WSS 地址须为有效的主机或 wss:// URL，且不能包含账号、密码、查询参数或片段';
+  const error = 'WSS 游戏连接入口只接受一个 IP、域名或 wss:// 地址，且不能包含账号、密码、查询参数或片段';
   const value = stringValue(input, error);
   if (!value) return value;
   const url = value.includes('://') ? value : `wss://${value}`;
   const authority = /^wss:\/\/([^/]+)/i.exec(url)?.[1];
-  if (!authority || authority.includes('@') || /[\u0000-\u0020\u007f\s\\?#]/.test(value)) throw new Error(error);
+  if (!authority || /[@,，、;；]/.test(authority) || /[\u0000-\u0020\u007f\s\\?#]/.test(value)) throw new Error(error);
   try {
     const endpoint = new URL(url);
+    hostValue(endpoint.hostname);
+    if (endpoint.port === '0' || endpoint.pathname.includes('://')) throw new Error(error);
     if (endpoint.pathname === '/') endpoint.pathname = '/webSocketGate';
     return endpoint.toString();
   } catch {
     throw new Error(error);
   }
+}
+
+function storedWsurl(input: Record<string, unknown>): string | undefined {
+  const explicit = wsurlInput(input);
+  if (explicit !== undefined) return wsurlValue(explicit ?? '');
+
+  // Older rows stored the game address as separate host and port fields.
+  const host = stringValue(input.host === undefined ? '' : input.host, '游戏节点主机必须是字符串');
+  const port = input.port == null || input.port === '' ? undefined : portValue(input.port);
+  if (!host) {
+    if (port !== undefined) throw new Error('游戏节点端口缺少对应的主机');
+    return undefined;
+  }
+  const hostname = hostValue(host);
+  return wsurlValue(port === undefined ? hostname : `${hostname}:${port}`);
 }
 
 function readServerlistConfig(value: unknown): Record<string, unknown> {
@@ -173,18 +186,12 @@ export function normalizeServerlistConfig(value: unknown): ServerlistConfig {
   const field = (key: keyof ServerlistConfig) => Object.hasOwn(input, key) && input[key] !== undefined ? input[key] : DEFAULT_CONFIG[key];
   const enabled = field('enabled');
   if (typeof enabled !== 'boolean') throw new Error('服务器列表发布开关须为布尔值');
-  const host = stringValue(field('host'), '游戏节点主机必须是字符串');
-  const rawPort = field('port');
-  const port = rawPort === null || rawPort === '' ? null : portValue(rawPort);
   const opensAt = stringValue(field('opensAt'), '开服时间必须是字符串');
   const group = stringValue(field('channelGroup'), '请选择服务器分组');
   if (group && !GROUPS.includes(group as typeof GROUPS[number])) throw new Error('服务器分组须为op1、op2或op3');
-  if (host) hostValue(host);
   if (opensAt) validateOpensAt(opensAt);
   const config: ServerlistConfig = {
     enabled,
-    host,
-    port,
     status: enumValue(field('status'), WORLD_STATUSES, '服务器状态须为0至4的整数'),
     visible: enumValue(field('visible'), BITS, '服务器可见状态须为0或1'),
     maintain: enumValue(field('maintain'), BITS, '服务器维护状态须为0或1'),
@@ -194,8 +201,8 @@ export function normalizeServerlistConfig(value: unknown): ServerlistConfig {
   };
   if (field('game_db') !== undefined) config.game_db = databaseValue(field('game_db') ?? '', 'game_db');
   if (field('fighting_db') !== undefined) config.fighting_db = databaseValue(field('fighting_db') ?? '', 'fighting_db');
-  const wsurl = wsurlInput(input);
-  if (wsurl !== undefined) config.wssurl = wsurlValue(wsurl ?? '');
+  const wsurl = storedWsurl(input);
+  if (wsurl !== undefined) config.wssurl = wsurl;
   return config;
 }
 

@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
 import { createRequire, Module } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,104 +7,304 @@ import test from 'node:test';
 const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(path.join(appRoot, 'package.json'));
 const esbuild = require('esbuild');
-const { createApp, createError, defineEventHandler, toNodeListener } = require('h3');
-const fixture = { allowed: true, denialStatus: 401, writes: [], queries: 0, rows: [], published: [], publishError: null };
-globalThis.__gmConfigFixture = fixture;
-const modelFixture = { rows: [], calls: [] };
-globalThis.__gmServerModelFixture = modelFixture;
+const { createApp, createError, defineEventHandler, toWebHandler } = require('h3');
+const fixture = { denialStatus: 0, calls: [], rows: [], writeError: null, affectedRows: 1, invalidated: [] };
+globalThis.__gmServerModelFixture = fixture;
 
-async function loadController(filename) {
+async function loadModule(filename) {
   const mocks = {
-    './gm': 'import {createError} from "h3"; export async function requireGMPermission(){if(!globalThis.__gmConfigFixture.allowed)throw createError({statusCode:globalThis.__gmConfigFixture.denialStatus});}',
-    '../model/gameServers': `
-      export async function listAll(){globalThis.__gmConfigFixture.queries++;return globalThis.__gmConfigFixture.rows;}
-      export async function getById(id){const fixture=globalThis.__gmConfigFixture;fixture.queries++;return fixture.rows.find(row=>row.id===id)||null;}
-      export async function createServer(value){globalThis.__gmConfigFixture.writes.push({action:'create',value});}
-      export async function updateServer(id,value){globalThis.__gmConfigFixture.writes.push({action:'update',id,value});}
-      export async function removeServer(id){globalThis.__gmConfigFixture.writes.push({action:'remove',id});}`,
-    '../model/gmOperationLogs': 'export async function queryGmOperationLogs(){globalThis.__gmConfigFixture.queries++;return {rows:[],total:0,page:1,pageSize:20};}',
-    '../utils/opServerConfigPublish': `
-      import {createError} from "h3";
-      export async function publishOpServerConfig(value){
-        const fixture=globalThis.__gmConfigFixture;
-        if(fixture.publishError)throw createError({statusCode:fixture.publishError});
-        fixture.published.push(value);
+    './gm': `import {createError} from "h3";
+      export async function requireGMPermission() {
+        const {denialStatus} = globalThis.__gmServerModelFixture;
+        if (denialStatus) throw createError({statusCode: denialStatus});
       }`,
+    '../db': `export const pool = {async getConnection() {
+      const f = globalThis.__gmServerModelFixture;
+      return {beginTransaction: async () => f.transaction.push('begin'),
+        execute: async (query,values) => {
+          f.calls.push({query,values});
+          if (query.startsWith('SELECT')) return [f.rows];
+          if (f.writeError) throw f.writeError;
+          return [{affectedRows: f.affectedRows}];
+        },
+        commit:async()=>f.transaction.push('commit'), rollback:async()=>f.transaction.push('rollback'),
+        release:()=>f.transaction.push('release')};
+    }};
+    export async function sql(params) {
+      const fixture = globalThis.__gmServerModelFixture;
+      fixture.calls.push(params);
+      if (params.query.startsWith('SELECT')) return fixture.rows;
+      if (fixture.writeError) throw fixture.writeError;
+      return {insertId: 1, affectedRows: fixture.affectedRows};
+    }`,
+    '../utils/redis-cluster': `export function getRedisCluster() {
+      return {del: async key => globalThis.__gmServerModelFixture.invalidated.push(key)};
+    }`,
+    '../model/gmOperationLogs': `export async function queryGmOperationLogs() {
+      globalThis.__gmServerModelFixture.calls.push({query: 'queryGmOperationLogs'});
+      return {rows: [], total: 0, page: 1, pageSize: 20};
+    }`,
+    '../utils/opServerConfigPublish': `export async function publishWorldDirectoryEntry(id, name, databases) {
+      const f = globalThis.__gmServerModelFixture;
+      f.published.push({id, name, databases});
+      if (f.publishError) throw f.publishError;
+    }`,
   };
   const bundle = await esbuild.build({
-    entryPoints: [path.join(appRoot, 'server/controller', filename)],
+    entryPoints: [path.join(appRoot, 'server', filename)],
     bundle: true, write: false, platform: 'node', format: 'cjs', external: ['h3'],
-    plugins: [{ name: 'local-config-models', setup(build) {
-      build.onResolve({ filter: /^(\.\/gm|\.\.\/model\/(gameServers|gmOperationLogs)|\.\.\/utils\/opServerConfigPublish)$/ }, args => ({ path: args.path, namespace: 'local-config-model' }));
-      build.onLoad({ filter: /.*/, namespace: 'local-config-model' }, args => ({ contents: mocks[args.path], loader: 'js', resolveDir: appRoot }));
+    plugins: [{ name: 'local-directory-models', setup(build) {
+      build.onResolve({ filter: /^(\.\/gm|\.\.\/db|\.\.\/utils\/redis-cluster|\.\.\/model\/gmOperationLogs|\.\.\/utils\/opServerConfigPublish)$/ }, args => ({
+        path: args.path, namespace: 'local-directory-fixture',
+      }));
+      build.onLoad({ filter: /.*/, namespace: 'local-directory-fixture' }, args => ({
+        contents: mocks[args.path], loader: 'js', resolveDir: appRoot,
+      }));
     } }],
   });
-  const output = path.join(appRoot, 'tests', '.local-' + filename + '.cjs');
+  const output = path.join(appRoot, 'tests', '.local-' + path.basename(filename) + '.cjs');
   const module = new Module(output);
   module.paths = Module._nodeModulePaths(appRoot);
   module._compile(bundle.outputFiles[0].text, output);
   return module.exports;
 }
 
-const config = await loadController('serverConfig.ts');
-const logs = await loadController('gmLogs.ts');
-const modelBundle = await esbuild.build({
-  entryPoints: [path.join(appRoot, 'server/model/gameServers.ts')],
-  bundle: true, write: false, platform: 'node', format: 'cjs',
-  plugins: [{ name: 'local-server-database', setup(build) {
-    build.onResolve({ filter: /^(\.\.\/db|\.\.\/utils\/redis-cluster)$/ }, args => ({ path: args.path, namespace: 'local-server-database' }));
-    build.onLoad({ filter: /.*/, namespace: 'local-server-database' }, args => ({ contents: args.path === '../db'
-      ? 'export async function sql(params){globalThis.__gmServerModelFixture.calls.push(params);return params.query.startsWith("SELECT")?globalThis.__gmServerModelFixture.rows:{insertId:1};}'
-      : 'export function getRedisCluster(){return {get:async()=>null,set:async()=>{},del:async()=>{}};}', loader: 'js' }));
-  } }],
-});
-const modelModule = new Module(path.join(appRoot, 'tests/.local-server-model.cjs'));
-modelModule.paths = Module._nodeModulePaths(appRoot);
-modelModule._compile(modelBundle.outputFiles[0].text, path.join(appRoot, 'tests/.local-server-model.cjs'));
-const serverModel = modelModule.exports;
+const config = await loadModule('controller/serverConfig.ts');
+const logs = await loadModule('controller/gmLogs.ts');
+const serverModel = await loadModule('model/gameServers.ts');
 const app = createApp();
 app.use(defineEventHandler(event => {
   const route = new URL(event.node.req.url, 'http://localhost').pathname.slice(1);
   if (route === 'logs') return logs.listLogs(event);
-  if (['list', 'create', 'update', 'remove', 'publish'].includes(route)) return config[route](event);
+  if (['list', 'create', 'update', 'rename', 'publish'].includes(route)) return config[route](event);
   throw createError({ statusCode: 404 });
 }));
-const server = createServer(toNodeListener(app));
-await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-const url = `http://127.0.0.1:${server.address().port}`;
-test.after(async () => {
-  server.closeAllConnections();
-  await new Promise(resolve => server.close(resolve));
-  delete globalThis.__gmConfigFixture;
-  delete globalThis.__gmServerModelFixture;
-});
+const handler = toWebHandler(app);
+const get = route => handler(new Request('http://localhost' + route));
+const post = (route, body) => handler(new Request('http://localhost' + route, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+}));
+
+test.after(() => { delete globalThis.__gmServerModelFixture; });
 test.beforeEach(() => {
-  Object.assign(fixture, { allowed: true, denialStatus: 401, writes: [], queries: 0, rows: [], published: [], publishError: null });
-  Object.assign(modelFixture, { rows: [], calls: [] });
-});
-const post = (route, body) => fetch(url + route, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-
-test('server configuration and operation logs require the shared GM permission before database access', async () => {
-  fixture.allowed = false;
-  for (const route of ['/list', '/logs']) assert.equal((await fetch(url + route)).status, 401);
-  for (const route of ['/create', '/update?id=1', '/remove?id=1', '/publish']) assert.equal((await post(route, {})).status, 401);
-  assert.equal(fixture.queries, 0);
-  assert.equal(fixture.writes.length, 0);
-  assert.equal(fixture.published.length, 0);
-  fixture.denialStatus = 403;
-  assert.equal((await post('/publish', {})).status, 403);
-  assert.equal(fixture.queries, 0);
-  assert.equal(fixture.published.length, 0);
+  Object.assign(fixture, { denialStatus: 0, calls: [], rows: [], writeError: null, affectedRows: 1, invalidated: [], transaction: [], published: [], publishError: null });
 });
 
-test('new GM worlds need no MySQL credentials and do not activate old online/CDK operations', async () => {
-  const response = await post('/create', { server_id: 7, name: ' 测试区服 ', webhost: 'http://127.0.0.1:8311/' });
-  assert.equal(response.status, 200);
-  assert.equal((await response.json()).success, true);
-  assert.deepEqual(fixture.writes[0], { action: 'create', value: {
-    server_id: 7, name: '测试区服', webhost: 'http://127.0.0.1:8311',
-    dbip: '', bname: '', dbuser: '', dbpass: '', serverlist_config: null, is_active: 1, allow_cdk_redeem: 0, count_online: 0,
-  } });
+test('directory and operation logs require GM authorization before any data access', async () => {
+  for (const status of [401, 403]) {
+    fixture.denialStatus = status;
+    for (const route of ['/list', '/logs']) assert.equal((await get(route)).status, status);
+    for (const route of ['/create', '/update', '/rename', '/publish']) assert.equal((await post(route, {})).status, status);
+  }
+  assert.deepEqual(fixture.calls, []);
+});
+
+test('directory lists logical IDs, names, and database pool keys, including legacy rows without serverlist_config', async () => {
+  fixture.rows = [
+    { server_id: 7, name: '测试区服', serverlist_config: JSON.stringify({ game_db: 'gameDb1', fighting_db: 'fightingDb1', wssurl: 'wss://ignored.test/webSocketGate' }) },
+    { server_id: 111, name: '内测服', serverlist_config: null },
+  ];
+  assert.deepEqual(await (await get('/list')).json(), {
+    success: true,
+    data: [
+      { server_id: 7, name: '测试区服', game_db: 'gameDb1', fighting_db: 'fightingDb1' },
+      { server_id: 111, name: '内测服', game_db: '', fighting_db: '' },
+    ],
+  });
+  assert.match(fixture.calls[0].query, /^SELECT server_id, name, serverlist_config FROM GameServers WHERE server_id IS NOT NULL/i);
+});
+
+test('publishing locks the saved name and database keys until Inter confirms, without sending routing fields', async () => {
+  fixture.rows = [{
+    server_id: 112,
+    name: '二区',
+    serverlist_config: JSON.stringify({ game_db: 'gameDb', fighting_db: 'fightingDb', wsurl: 'old.invalid' }),
+  }];
+  const input = { server_id: 112, expectedName: '二区', expectedGameDb: 'gameDb', expectedFightingDb: 'fightingDb' };
+  const response = await post('/publish', input);
+  assert.deepEqual(await response.json(), {
+    success: true, server_id: 112, name: '二区', game_db: 'gameDb', fighting_db: 'fightingDb',
+  });
+  assert.deepEqual(fixture.published, [{ id: 112, name: '二区', databases: { game_db: 'gameDb', fighting_db: 'fightingDb' } }]);
+  assert.deepEqual(fixture.transaction, ['begin', 'commit', 'release']);
+  assert.deepEqual(fixture.calls, [{
+    query: 'SELECT server_id, name, serverlist_config FROM GameServers WHERE server_id = ? FOR UPDATE',
+    values: [112],
+  }]);
+
+  // Legacy row with no DB config stored in MySQL omits databases so OP can still rename existing worlds.
+  fixture.calls = [];
+  fixture.published = [];
+  fixture.transaction = [];
+  fixture.rows = [{ server_id: 111, name: '内测服', serverlist_config: null }];
+  const legacyInput = { server_id: 111, expectedName: '内测服', expectedGameDb: '', expectedFightingDb: '' };
+  assert.deepEqual(await (await post('/publish', legacyInput)).json(), {
+    success: true, server_id: 111, name: '内测服', game_db: '', fighting_db: '',
+  });
+  assert.deepEqual(fixture.published, [{ id: 111, name: '内测服', databases: undefined }]);
+
+  fixture.transaction = [];
+  fixture.publishError = createError({ statusCode: 502, message: '结果待确认' });
+  assert.equal((await post('/publish', legacyInput)).status, 502);
+  assert.deepEqual(fixture.transaction, ['begin', 'rollback', 'release']);
+});
+
+test('publishing rejects stale, missing, half-configured, and request-supplied world configuration', async () => {
+  const input = { server_id: 1, expectedName: '一区', expectedGameDb: 'gameDb', expectedFightingDb: 'fightingDb' };
+  for (const extra of [{ name: '覆盖' }, { game_db: 'gameDb1' }, { wsurl: 'old.invalid' }, { code: 'secret' }, { url: 'https://example.test' }]) {
+    assert.equal((await post('/publish', { ...input, ...extra })).status, 400);
+  }
+  assert.equal((await post('/publish', { server_id: 1, expectedName: '一区' })).status, 400);
+  assert.deepEqual(fixture.calls, []);
+
+  assert.equal((await post('/publish', input)).status, 404);
+  fixture.rows = [{ server_id: 1, name: '新名称', serverlist_config: { game_db: 'gameDb', fighting_db: 'fightingDb' } }];
+  assert.equal((await post('/publish', input)).status, 409);
+  fixture.rows = [{ server_id: 1, name: '一区', serverlist_config: { game_db: 'gameDb2', fighting_db: 'fightingDb' } }];
+  assert.equal((await post('/publish', input)).status, 409);
+  fixture.rows = [{ server_id: 1, name: '一区', serverlist_config: { game_db: 'gameDb' } }];
+  assert.equal((await post('/publish', { server_id: 1, expectedName: '一区', expectedGameDb: 'gameDb', expectedFightingDb: '' })).status, 400);
+  assert.deepEqual(fixture.published, []);
+});
+
+test('creation writes a directory entry with game_db and fighting_db and operational integrations disabled', async () => {
+  assert.equal((await post('/create', {
+    server_id: 112, name: ' 测试区服 ', game_db: ' gameDb1 ', fighting_db: ' fightingDb1 ',
+  })).status, 200);
+  const inserts = fixture.calls.filter(call => call.query.startsWith('INSERT'));
+  assert.equal(inserts.length, 1);
+  const { query, values } = inserts[0];
+  const columns = /INSERT INTO GameServers \(([^)]+)\)/i.exec(query)[1].split(/,\s*/);
+  assert.deepEqual(Object.fromEntries(columns.map((column, index) => [column, values[index]])), {
+    server_id: 112, name: '测试区服', webhost: '', dbip: '', bname: '', dbuser: '', dbpass: '',
+    serverlist_config: '{"game_db":"gameDb1","fighting_db":"fightingDb1"}',
+    is_active: 0, allow_cdk_redeem: 0, count_online: 0,
+  });
+  assert.ok(fixture.invalidated.includes('gameserver:world_112'));
+  fixture.writeError = Object.assign(new Error('duplicate'), { code: 'ER_DUP_ENTRY' });
+  assert.equal((await post('/create', { server_id: 112, name: '其他名称', game_db: 'gameDb1', fighting_db: 'fightingDb1' })).status, 409);
+});
+
+test('updating compares saved state atomically, preserves unrelated serverlist_config fields, and invalidates cache', async () => {
+  fixture.rows = [{
+    server_id: 112,
+    name: '旧名称',
+    serverlist_config: JSON.stringify({ enabled: true, opensAt: '2026-10-23T00:00', game_db: 'gameDb1', fighting_db: 'fightingDb1' }),
+  }];
+  const request = {
+    server_id: 112,
+    name: ' 新名称 ',
+    game_db: ' gameDb2 ',
+    fighting_db: ' fightingDb2 ',
+    expectedName: '旧名称',
+    expectedGameDb: 'gameDb1',
+    expectedFightingDb: 'fightingDb1',
+  };
+  assert.equal((await post('/update', request)).status, 200);
+  const writes = fixture.calls.filter(call => call.query.startsWith('UPDATE'));
+  assert.equal(writes.length, 1);
+  assert.match(writes[0].query, /^UPDATE GameServers SET name = \?, serverlist_config = \?, updated_at = NOW\(\) WHERE server_id = \?$/i);
+  assert.equal(writes[0].values[0], '新名称');
+  assert.deepEqual(JSON.parse(writes[0].values[1]), {
+    enabled: true, opensAt: '2026-10-23T00:00', game_db: 'gameDb2', fighting_db: 'fightingDb2',
+  });
+  assert.equal(writes[0].values[2], 112);
+  assert.ok(fixture.invalidated.includes('gameserver:world_112'));
+
+  // Conflict when another admin changed name or DB.
+  fixture.calls = [];
+  fixture.rows = [{ server_id: 112, name: '他人修改后名称', serverlist_config: { game_db: 'gameDb1', fighting_db: 'fightingDb1' } }];
+  assert.equal((await post('/update', request)).status, 409);
+
+  // Idempotent when target state already matches.
+  fixture.rows = [{ server_id: 112, name: '新名称', serverlist_config: { game_db: 'gameDb2', fighting_db: 'fightingDb2' } }];
+  assert.equal((await post('/update', request)).status, 200);
+
+  // Missing row.
+  fixture.rows = [];
+  assert.equal((await post('/update', request)).status, 404);
+
+  // Legacy row without DB can still be renamed without forcing DBs, without touching serverlist_config.
+  fixture.calls = [];
+  fixture.rows = [{ server_id: 111, name: '内测服', serverlist_config: null }];
+  assert.equal((await post('/update', {
+    server_id: 111, name: '内测服2', game_db: '', fighting_db: '',
+    expectedName: '内测服', expectedGameDb: '', expectedFightingDb: '',
+  })).status, 200);
+  const legacyWrite = fixture.calls.find(call => call.query.startsWith('UPDATE'));
+  assert.match(legacyWrite.query, /^UPDATE GameServers SET name = \?, updated_at = NOW\(\) WHERE server_id = \?$/i);
+  assert.deepEqual(legacyWrite.values, ['内测服2', 111]);
+});
+
+test('renaming atomically compares the original name and writes only the new name', async () => {
+  const request = { server_id: 7, name: ' 新名称 ', expectedName: '旧名称' };
+  assert.equal((await post('/rename', request)).status, 200);
+  const writes = fixture.calls.filter(call => call.query.startsWith('UPDATE'));
+  assert.equal(writes.length, 1);
+  assert.match(writes[0].query, /^UPDATE GameServers SET name = \? WHERE server_id = \? AND BINARY name = BINARY \?$/i);
+  assert.deepEqual(writes[0].values, ['新名称', 7, '旧名称']);
+  assert.ok(fixture.invalidated.includes('gameserver:world_7'));
+
+  fixture.affectedRows = 0;
+  fixture.rows = [{ name: '他人修改后名称' }];
+  assert.equal((await post('/rename', request)).status, 409);
+  fixture.rows = [{ name: '新名称' }];
+  assert.equal((await post('/rename', request)).status, 200);
+  fixture.rows = [];
+  assert.equal((await post('/rename', request)).status, 404);
+});
+
+test('invalid names, IDs, database keys, and legacy routing or operational fields fail before persistence', async () => {
+  const validCreate = { server_id: 7, name: '新区服', game_db: 'gameDb', fighting_db: 'fightingDb' };
+  const validUpdate = {
+    ...validCreate,
+    expectedName: '原名称',
+    expectedGameDb: 'gameDb',
+    expectedFightingDb: 'fightingDb',
+  };
+  const validRename = { server_id: 7, name: '新区服', expectedName: '原名称' };
+  for (const [route, base] of [['/create', validCreate], ['/update', validUpdate], ['/rename', validRename]]) {
+    for (const server_id of [null, '', 0, -1, 1.5, 2147483648, '1e3']) {
+      assert.equal((await post(route, { ...base, server_id })).status, 400);
+    }
+    for (const name of [null, 3, '   ', '区'.repeat(101)]) {
+      assert.equal((await post(route, { ...base, name })).status, 400);
+    }
+    for (const extra of [{ wsurl: '' }, { host: '192.0.2.3', port: 8602 }, { webhost: '' },
+      { serverlist_config: {} }, { dbpass: '' }, { is_active: 0 }, { _id: 8 }]) {
+      assert.equal((await post(route, { ...base, ...extra })).status, 400);
+    }
+  }
+  for (const badDb of [undefined, null, 123, '', '   ', 'game db', 'game/db', '__proto__', 'constructor', 'a'.repeat(65)]) {
+    assert.equal((await post('/create', { ...validCreate, game_db: badDb })).status, 400);
+    assert.equal((await post('/create', { ...validCreate, fighting_db: badDb })).status, 400);
+  }
+  // Cannot clear DBs on update when already configured, nor submit only one DB key.
+  assert.equal((await post('/update', { ...validUpdate, game_db: '', fighting_db: '' })).status, 400);
+  assert.equal((await post('/update', { ...validUpdate, game_db: 'gameDb1', fighting_db: '' })).status, 400);
+  assert.equal((await post('/update', { ...validUpdate, game_db: '', fighting_db: 'fightingDb1' })).status, 400);
+  assert.equal((await post('/update', { ...validUpdate, game_db: '__proto__' })).status, 400);
+  for (const expectedName of [undefined, '', 1]) {
+    assert.equal((await post('/rename', { ...validRename, expectedName })).status, 400);
+    assert.equal((await post('/update', { ...validUpdate, expectedName })).status, 400);
+  }
+  assert.deepEqual(fixture.calls, []);
+});
+
+test('world directory POST routes accept api-sign transport fields while still rejecting unknown fields', async () => {
+  const sig = { ts: 1796547041, nonce: '1796547041254_jt75bsbs', sign: '00e5b735b775ffd5e5020b0828177be9', __signed: '1' };
+  assert.equal((await post('/create', { server_id: 1, name: '内测2服', game_db: 'gameDb', fighting_db: 'fightingDb', ...sig })).status, 200);
+  assert.equal((await post('/create', { server_id: 1, name: '内测2服', game_db: 'gameDb', fighting_db: 'fightingDb', ...sig, extra: 1 })).status, 400);
+  fixture.rows = [{ server_id: 1, name: '内测2服', serverlist_config: JSON.stringify({ game_db: 'gameDb', fighting_db: 'fightingDb' }) }];
+  assert.equal((await post('/update', {
+    server_id: 1, name: '内测2服改', game_db: 'gameDb', fighting_db: 'fightingDb',
+    expectedName: '内测2服', expectedGameDb: 'gameDb', expectedFightingDb: 'fightingDb', ...sig,
+  })).status, 200);
+  assert.equal((await post('/rename', { server_id: 1, name: '内测1服', expectedName: '内测2服', ...sig })).status, 200);
+  fixture.rows = [{ server_id: 1, name: '内测1服', serverlist_config: JSON.stringify({ game_db: 'gameDb', fighting_db: 'fightingDb' }) }];
+  assert.equal((await post('/publish', {
+    server_id: 1, expectedName: '内测1服', expectedGameDb: 'gameDb', expectedFightingDb: 'fightingDb', ...sig,
+  })).status, 200);
 });
 
 const publicConfig = {
@@ -113,119 +312,8 @@ const publicConfig = {
   maintain: 0, opensAt: '2020-01-01T00:00', osType: 3, channelGroup: 'op3',
 };
 
-test('client-list-only worlds accept an empty Inter URL and normalize JSON without saving unknown fields', async () => {
-  const response = await post('/create', {
-    server_id: 111, name: '客户端区服', serverlist_config: JSON.stringify({ ...publicConfig, secret: 'must-not-save' }),
-  });
-  assert.equal(response.status, 200);
-  assert.equal((await response.json()).success, true);
-  assert.equal(fixture.writes[0].value.webhost, '');
-  assert.deepEqual(fixture.writes[0].value.serverlist_config, publicConfig);
-  assert.equal((await post('/update?id=1', { serverlist_config: { ...publicConfig, enabled: false, host: '' } })).status, 200);
-  assert.equal(fixture.writes[1].value.serverlist_config.enabled, false);
-  assert.equal((await post('/update?id=1', { serverlist_config: null })).status, 200);
-  assert.equal(fixture.writes[2].value.serverlist_config, null);
-});
-
-test('invalid stored configuration fields are rejected before any database write', async () => {
-  for (const broken of [{ ...publicConfig, host: 'https://example.test' }, { ...publicConfig, port: -1 }, { ...publicConfig, opensAt: '2026-02-31T00:00' }, { ...publicConfig, channelGroup: 'invalid' }]) {
-    assert.equal((await post('/create', { server_id: 111, name: '测试区服', serverlist_config: broken })).status, 400);
-    assert.equal((await post('/update?id=1', { serverlist_config: broken })).status, 400);
-  }
-  assert.equal(fixture.writes.length, 0);
-});
-
-const opWorld = {
-  _id: 111, n: '测试区服', w: 1, v: 1, ostype: 3, fMaintain: 0,
-  start: [2026, 10, 23, 0, 0], game_db: 'gameDb', fighting_db: 'fightingDb',
-};
-const wsurl = 'wss://game.example.test/webSocketGate';
-
-test('native OP aliases round trip alongside legacy IDs, flags, and MySQL fields', async () => {
-  const { status } = await post('/create', { ...opWorld, wssurl: wsurl, wsurl: 'other.invalid', bname: 'legacy_mysql_db' });
-  assert.equal(status, 200);
-  const saved = fixture.writes[0].value;
-  assert.equal(saved.server_id, 111);
-  assert.equal(saved.name, opWorld.n);
-  assert.equal(saved.bname, 'legacy_mysql_db');
-  assert.equal(saved.serverlist_config.opensAt, '2026-10-23T00:00');
-  assert.equal(saved.serverlist_config.wssurl, wsurl);
-  assert.equal(Object.hasOwn(saved.serverlist_config, 'wsurl'), false);
-  fixture.rows = [{ id: 9, ...saved }, { id: 10, server_id: null, name: '旧记录', serverlist_config: 'invalid' }];
-  const { data: [native, legacy] } = await (await fetch(url + '/list')).json();
-  for (const [key, value] of Object.entries({ ...opWorld, wsurl, wssurl: wsurl, id: 9, bname: 'legacy_mysql_db' })) {
-    assert.deepEqual(native[key], value);
-  }
-  assert.equal(legacy._id, null);
-  assert.equal(legacy.start, null);
-  assert.equal(native.serverlist_config.wssurl, wsurl);
-  assert.equal(native.serverlist_config.wsurl, wsurl);
-  assert.equal((await post('/update?id=9', { wss: '' })).status, 200);
-  assert.deepEqual(fixture.writes[1], {
-    action: 'update', id: 9,
-    value: { serverlist_config: { ...saved.serverlist_config, wssurl: '' } },
-  });
-  assert.equal((await post('/update?id=9', { wsurl: 'ws://game.example.test' })).status, 400);
-  assert.equal(fixture.writes.length, 2);
-});
-
-const publishableRow = {
-  id: 9, server_id: 111, name: opWorld.n,
-  webhost: 'http://private-inter.example.test:8111', dbpass: 'private-db-password',
-  serverlist_config: { ...publicConfig, opensAt: '2026-10-23T00:00', game_db: 'gameDb', fighting_db: 'fightingDb', wss: wsurl },
-};
-
-test('publish sends only the chosen saved world with native fields', async () => {
-  fixture.rows = [publishableRow, { ...publishableRow, id: 10, server_id: 112, name: '另一个区服' }];
-  const response = await post('/publish?id=10&url=https://example.test', {
-    id: 9, expectedServerId: 111, ...opWorld, _id: 112, n: '请求提供的名称', url: 'https://example.test',
-  });
-  assert.equal(response.status, 200);
-  const { success, id, server_id } = await response.json();
-  assert.deepEqual({ success, id, server_id }, { success: true, id: 9, server_id: 111 });
-  assert.equal(fixture.queries, 1);
-  assert.deepEqual(fixture.published, [{ ...opWorld, wsurl }]);
-  assert.equal(fixture.writes.length, 0);
-});
-
-test('legacy stored address reads as wssurl and a canonical clear publishes only the native name', async () => {
-  fixture.rows = [publishableRow];
-  const { data: [legacy] } = await (await fetch(url + '/list')).json();
-  assert.equal(legacy.wssurl, wsurl);
-  assert.equal(legacy.serverlist_config.wssurl, wsurl);
-
-  assert.equal((await post('/update?id=9', { wssurl: '', wsurl })).status, 200);
-  fixture.rows = [{ ...publishableRow, serverlist_config: fixture.writes[0].value.serverlist_config }];
-  assert.equal((await post('/publish', { id: 9, expectedServerId: 111 })).status, 200);
-  assert.deepEqual(fixture.published, [{ ...opWorld, wsurl: '' }]);
-});
-
-test('publish validates the saved row and propagates upstream errors', async () => {
-  const request = { id: 9, expectedServerId: 111 };
-  assert.equal((await post('/publish', { id: 1.5 })).status, 400);
-  assert.equal(fixture.queries, 0);
-  assert.equal((await post('/publish', request)).status, 404);
-  for (const serverlist_config of [null, { ...publishableRow.serverlist_config, opensAt: '' }, { ...publishableRow.serverlist_config, game_db: '' }]) {
-    fixture.rows = [{ ...publishableRow, serverlist_config }];
-    assert.equal((await post('/publish', request)).status, 400);
-  }
-  fixture.rows = [publishableRow];
-  assert.equal((await post('/publish', { ...request, expectedServerId: 112 })).status, 409);
-  fixture.publishError = 503;
-  assert.equal((await post('/publish', request)).status, 503);
-  assert.equal(fixture.published.length, 0);
-  assert.equal(fixture.writes.length, 0);
-});
-
-test('publishing an older configuration omits WSS unless it was saved explicitly', async () => {
-  const { wss: _omitted, ...legacyConfig } = publishableRow.serverlist_config;
-  fixture.rows = [{ ...publishableRow, serverlist_config: legacyConfig }];
-  assert.equal((await post('/publish', { id: 9, expectedServerId: 111 })).status, 200);
-  assert.deepEqual(fixture.published, [opWorld]);
-});
-
 test('server model hydrates JSON strings and objects while preserving legacy NULL values', async () => {
-  modelFixture.rows = [
+  fixture.rows = [
     { id: 1, serverlist_config: JSON.stringify(publicConfig) },
     { id: 2, serverlist_config: publicConfig },
     { id: 3, serverlist_config: null },
@@ -233,37 +321,18 @@ test('server model hydrates JSON strings and objects while preserving legacy NUL
   ];
   const rows = await serverModel.listAll();
   assert.deepEqual(rows.map(row => row.serverlist_config), [publicConfig, publicConfig, null, 'malformed']);
-  assert.match(modelFixture.calls[0].query, /serverlist_config/);
+  assert.match(fixture.calls[0].query, /serverlist_config/);
 });
 
 test('server model writes client config as JSON once, including string input, and can clear it with SQL NULL', async () => {
   const row = { server_id: 111, name: '测试区服', webhost: '', dbip: '', bname: '', dbuser: '', dbpass: '' };
   await serverModel.createServer({ ...row, serverlist_config: JSON.stringify(publicConfig) });
-  const insert = modelFixture.calls.find(call => call.query.startsWith('INSERT'));
+  const insert = fixture.calls.find(call => call.query.startsWith('INSERT'));
   assert.deepEqual(JSON.parse(insert.values[7]), publicConfig);
   await serverModel.updateServer(1, { serverlist_config: publicConfig });
-  const update = modelFixture.calls.find(call => call.query.startsWith('UPDATE'));
+  const update = fixture.calls.find(call => call.query.startsWith('UPDATE'));
   assert.deepEqual(JSON.parse(update.values[0]), publicConfig);
-  modelFixture.calls = [];
+  fixture.calls = [];
   await serverModel.updateServer(1, { serverlist_config: null });
-  assert.equal(modelFixture.calls.find(call => call.query.startsWith('UPDATE')).values[0], null);
-});
-
-test('invalid world IDs and unsafe or old protocol endpoint URLs are rejected before writes', async () => {
-  const valid = { server_id: 7, name: '测试区服', webhost: 'http://127.0.0.1:8311' };
-  for (const server_id of [null, '', '01', 0, -1, 1.5, 2147483648, '1e3']) {
-    assert.equal((await post('/create', { ...valid, server_id })).status, 400);
-  }
-  for (const webhost of ['ftp://127.0.0.1', 'http://name:password@127.0.0.1', 'http://127.0.0.1/script', 'http://127.0.0.1?code=unused', 'http://127.0.0.1/#ignored']) {
-    assert.equal((await post('/create', { ...valid, webhost })).status, 400);
-  }
-  assert.equal(fixture.writes.length, 0);
-});
-
-test('partial edits preserve unspecified compatibility database fields and validate supplied IDs', async () => {
-  assert.equal((await post('/update?id=1', { name: '区服改名' })).status, 200);
-  assert.deepEqual(fixture.writes, [{ action: 'update', id: 1, value: { name: '区服改名' } }]);
-  assert.equal((await post('/update?id=1', { server_id: null })).status, 400);
-  assert.equal((await post('/remove?id=1.5', {})).status, 400);
-  assert.equal(fixture.writes.length, 1);
+  assert.equal(fixture.calls.find(call => call.query.startsWith('UPDATE')).values[0], null);
 });

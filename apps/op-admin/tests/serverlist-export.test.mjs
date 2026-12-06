@@ -18,7 +18,7 @@ const {
 } = module.exports;
 
 const saved = {
-  enabled: true, host: 'game.example.test', port: 8602, status: 1, visible: 1, maintain: 0,
+  enabled: true, status: 1, visible: 1, maintain: 0,
   opensAt: '2026-10-23T00:00', osType: 3, channelGroup: 'op3', wssurl: 'wss://game.example.test/webSocketGate',
 };
 const world = {
@@ -29,18 +29,24 @@ const world = {
 test('legacy JSON preserves known configuration and allows previously published rows without static endpoint fields', () => {
   const result = normalizeServerlistConfig(JSON.stringify({ enabled: true, unrelated: 'ignored' }));
   assert.deepEqual(result, {
-    enabled: true, host: '', port: null, status: 1, visible: 1, maintain: 0,
+    enabled: true, status: 1, visible: 1, maintain: 0,
     opensAt: '', osType: 3, channelGroup: '',
   });
   const { wssurl, ...legacy } = saved;
   assert.deepEqual(normalizeServerlistConfig(JSON.stringify({ ...legacy, wsurl: wssurl })), saved);
   assert.deepEqual(normalizeServerlistConfig({ ...legacy, wss: wssurl }), saved);
-  assert.deepEqual(normalizeServerlistConfig({ ...saved, wsurl: 'old.invalid', wss: 'older.invalid' }), saved);
+  const oldEndpoint = { host: '192.0.2.35', port: 8602 };
+  assert.deepEqual(normalizeServerlistConfig({ ...legacy, ...oldEndpoint }), {
+    ...legacy, wssurl: 'wss://192.0.2.35:8602/webSocketGate',
+  });
+  assert.deepEqual(normalizeServerlistConfig({ ...legacy, host: 'game.example.test' }), saved);
+  assert.deepEqual(normalizeServerlistConfig({ ...saved, ...oldEndpoint, wsurl: 'old.invalid', wss: 'older.invalid' }), saved);
+  assert.deepEqual(normalizeServerlistConfig({ ...saved, ...oldEndpoint, wssurl: '' }), { ...saved, wssurl: '' });
   for (const value of ['not json', '[]', 12, true, { enabled: 'true' }]) {
     assert.throws(() => normalizeServerlistConfig(value));
   }
-  for (const changes of [{ host: 'https://game.example.test' }, { port: 65536 }, { channelGroup: 'unknown' }]) {
-    assert.throws(() => normalizeServerlistConfig({ ...saved, ...changes }));
+  for (const changes of [{ host: 'https://game.example.test' }, { host: oldEndpoint.host, port: 65536 }, { port: 8602 }, { channelGroup: 'unknown' }]) {
+    assert.throws(() => normalizeServerlistConfig({ ...legacy, ...changes }));
   }
 });
 
@@ -110,6 +116,7 @@ test('OP publishing requires numeric ID and flags, name, a five-part date, and d
 test('WSS normalizes a host or secure WebSocket URL and defaults the game path', () => {
   for (const [wsurl, expected] of [
     ['game.example.test', 'wss://game.example.test/webSocketGate'],
+    ['192.0.2.35', 'wss://192.0.2.35/webSocketGate'],
     [' game.example.test:8443 ', 'wss://game.example.test:8443/webSocketGate'],
     ['WSS://GAME.example.test:443/', 'wss://game.example.test/webSocketGate'],
     ['wss://game.example.test', 'wss://game.example.test/webSocketGate'],
@@ -130,6 +137,7 @@ test('WSS rejects insecure schemes, malformed URLs, credentials, query, and hash
     'wss://example.test/webSocketGate?uid=test', 'wss://example.test/webSocketGate#', 'wss://example.test/#frag',
     'wss://example.test:65536', 'wss://game node.example.test', 'user:password@example.test',
     'example.test:65536', 'example.test?uid=test', 'example.test#fragment', '//example.test',
+    'example.test,192.0.2.35', 'wss://one.example.test wss://two.example.test',
   ]) {
     assert.throws(() => normalizeOpWorldConfig({ ...world, wsurl }), /WSS/);
     assert.throws(() => applyWorldConfigFields(saved, { wsurl }), /WSS/);

@@ -825,9 +825,9 @@ const meidaProvider: PaymentProvider = {
 };
 
 const sxjzszConfig = {
-    baseUrl: 'https://payment.sxjzsz.com/v1/pay/create',
-    pid: '100179',
-    md5Key: 'GAviMBFhYtTg75Tfp09mswX6MOJu7csh'
+    baseUrl: 'https://pay.babopayment.com/v1/pay/create',
+    pid: '100284',
+    md5Key: '1FcgeV1t8URHlhgaik4VhWRzLhh76NnG'
 };
 
 const sxjzszProvider: PaymentProvider = {
@@ -1149,9 +1149,9 @@ export const gatewayParamSets: Record<string, GatewayParamSet & { supportQuery?:
         supportQuery: false,
         isOpen: true,
         credentials: {
-            baseUrl: 'https://payment.sxjzsz.com/v1/pay/create',
-            pid: '100179',
-            md5Key: 'GAviMBFhYtTg75Tfp09mswX6MOJu7csh'
+            baseUrl: 'https://pay.babopayment.com/v1/pay/create',
+            pid: '100284',
+            md5Key: '1FcgeV1t8URHlhgaik4VhWRzLhh76NnG'
         }
     },
     // payment=6 接入 meidaPay

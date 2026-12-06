@@ -397,7 +397,7 @@
                 </template>
                 系统参数
               </UButton>
-              <!-- 服务器配置 - 只有超级管理员可见 -->
+              <!-- 区服列表 - 只有超级管理员可见 -->
               <UButton 
                 v-if="isSuperAdmin"
                 :to="'/admin/operation/game-servers'"
@@ -411,7 +411,7 @@
                 <template #leading>
                   <UIcon name="i-heroicons-server-stack" class="w-4 h-4" />
                 </template>
-                服务器列表
+                区服列表
               </UButton>
               <!-- <UButton 
                 :to="'/admin/operation/settlement-submit'"
