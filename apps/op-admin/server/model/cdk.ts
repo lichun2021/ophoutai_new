@@ -146,6 +146,22 @@ export const markCodeUsed = async (code: string, player_id: string) => {
   return { affectedRows: result.affectedRows };
 };
 
+export const unmarkCodeUsed = async (code: string, player_id: string) => {
+  const result = await sql({
+    query: `UPDATE CDKCodes SET is_used = 0, used_by_player_id = NULL, used_at = NULL WHERE code = ? AND is_used = 1 AND used_by_player_id = ?`,
+    values: [code, player_id],
+  }) as any;
+  return { affectedRows: result.affectedRows };
+};
+
+export const deleteRedemptionById = async (id: number, player_id: string, code: string) => {
+  const result = await sql({
+    query: `DELETE FROM CDKRedemptions WHERE id = ? AND player_id = ? AND code = ? LIMIT 1`,
+    values: [id, player_id, code],
+  }) as any;
+  return { affectedRows: result.affectedRows };
+};
+
 // ========== 领取记录 ==========
 export const hasRedeemed = async (player_id: string, cdk_type_id: number) => {
   const rows = await sql({

@@ -1,4 +1,6 @@
-import { H3Event, readBody, getQuery, createError } from 'h3';
+import { H3Event, readBody, getQuery, getHeader, createError } from 'h3';
+import crypto from 'node:crypto';
+import { isIPv4 } from 'node:net';
 import { gameDbSql } from '../db/gameDb';
 import * as CDKModel from '../model/cdk';
 import { getChinaTime } from '../utils/timezone';
@@ -347,4 +349,226 @@ export const redeem = async (evt: H3Event) => {
   } finally {
     await releaseCdkLock(lockKey, lockValue);
   }
+};
+
+// ========== OP 游戏服内网专用：CDK 验证核销 & 发奖失败回滚 ==========
+
+function isPrivateOrLoopbackRemoteIp(rawIp: string | undefined): boolean {
+  if (!rawIp) return false;
+  const ip = rawIp.trim().replace(/^::ffff:/i, '');
+  if (ip === '::1' || ip === '127.0.0.1') return true;
+  if (!isIPv4(ip)) return false;
+  const [a, b] = ip.split('.').map(Number);
+  return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+
+function assertOpInternalCdkAuth(evt: H3Event): void {
+  const remoteIp = evt.node?.req?.socket?.remoteAddress;
+  if (!isPrivateOrLoopbackRemoteIp(remoteIp)) {
+    throw createError({ statusCode: 403, statusMessage: 'Forbidden: internal network only' });
+  }
+  const expectedSecret = (process.env.OP_CDK_SECRET || process.env.GM_INTER_SECRET || '').trim();
+  if (!expectedSecret) {
+    throw createError({ statusCode: 503, statusMessage: 'OP CDK internal secret not configured' });
+  }
+  const provided = String(getHeader(evt, 'x-op-cdk-secret') || '').trim();
+  const a = Buffer.from(provided, 'utf8');
+  const b = Buffer.from(expectedSecret, 'utf8');
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    throw createError({ statusCode: 401, statusMessage: 'Unauthorized: invalid internal secret' });
+  }
+}
+
+function normalizeOpCdkItems(rawItems: unknown): Array<{ i: number; a: number }> {
+  if (!Array.isArray(rawItems)) return [];
+  const out: Array<{ i: number; a: number }> = [];
+  for (const row of rawItems as any[]) {
+    const itemId = Number(row?.ItemId ?? row?.i);
+    const itemNum = Number(row?.ItemNum ?? row?.a);
+    if (Number.isSafeInteger(itemId) && itemId > 0 && Number.isSafeInteger(itemNum) && itemNum > 0) {
+      out.push({ i: itemId, a: itemNum });
+    }
+  }
+  return out;
+}
+
+/**
+ * OP 游戏服内网直连核销 CDK（返回物品清单，由游戏服直接发奖并弹窗）
+ * POST /api/internal/op/cdk/redeem
+ */
+export const redeemOpInternal = async (evt: H3Event) => {
+  assertOpInternalCdkAuth(evt);
+
+  const body = await readBody(evt);
+  const code = String(body?.code ?? '').trim();
+  const worldId = Number(body?.worldId);
+  const wuid = String(body?.wuid ?? '').trim();
+  const uid = body?.uid !== undefined && body?.uid !== null ? String(body.uid).trim() : '';
+  const subAccountId = body?.subAccountId !== undefined && body?.subAccountId !== null ? String(body.subAccountId).trim() : '';
+
+  if (!code || code.length > 64 || !Number.isSafeInteger(worldId) || worldId <= 0 || !/^[1-9]\d{0,19}$/.test(wuid)) {
+    return { code: 400, reason: 'invalid_params', message: '兑换参数无效' };
+  }
+
+  const openId = subAccountId || uid || undefined;
+  const serverTag = `world_${worldId}`;
+
+  // 1) 每日日期码（type='data'，东八区 YYYYMMDD）
+  const now = getChinaTime();
+  const todayCode = `${now.getUTCFullYear()}${String(now.getUTCMonth() + 1).padStart(2, '0')}${String(now.getUTCDate()).padStart(2, '0')}`;
+  if (code === todayCode) {
+    const cdkType = await CDKModel.getLatestTypeByType('data');
+    if (cdkType && cdkType.id) {
+      const items = normalizeOpCdkItems(cdkType.items);
+      if (items.length === 0) {
+        return { code: 400, reason: 'empty_items', message: '该兑换码未配置有效奖励' };
+      }
+      const typeId = Number(cdkType.id);
+      const lockKey = `cdk:lock:op:${wuid}:code:${todayCode}`;
+      const lockValue = await acquireCdkLock(lockKey);
+      if (lockValue === null) {
+        return { code: 400, reason: 'concurrent', message: '请勿重复提交，稍后再试' };
+      }
+      try {
+        const alreadyToday = await CDKModel.hasRedeemedByTypeAndCode(wuid, typeId, todayCode);
+        if (alreadyToday) {
+          return { code: 400, reason: 'already_redeemed', message: '今日已领取，无法重复领取' };
+        }
+        let redemptionId: number;
+        try {
+          const ins = await CDKModel.insertRedemption({
+            player_id: wuid,
+            server: serverTag,
+            code: todayCode,
+            cdk_type_id: typeId,
+            open_id: openId,
+            platform: 'op',
+          });
+          redemptionId = Number(ins.insertId);
+        } catch (e: any) {
+          if (e?.code === 'ER_DUP_ENTRY') {
+            return { code: 400, reason: 'already_redeemed', message: '今日已领取，无法重复领取' };
+          }
+          throw e;
+        }
+        return {
+          code: 200,
+          message: 'ok',
+          data: {
+            redemptionId,
+            cdkTypeId: typeId,
+            type: 'data',
+            code: todayCode,
+            title: cdkType.title,
+            content: cdkType.content,
+            items,
+          },
+        };
+      } finally {
+        await releaseCdkLock(lockKey, lockValue);
+      }
+    }
+  }
+
+  // 2) 实体码（universal 通码 / unique 唯一码）
+  const codeRow = await CDKModel.getCode(code);
+  if (!codeRow) {
+    return { code: 404, reason: 'cdk_not_found', message: '兑换码不存在或无效' };
+  }
+
+  const cdkType = await CDKModel.getTypeById(codeRow.cdk_type_id);
+  if (!cdkType || !cdkType.id) {
+    return { code: 400, reason: 'type_not_found', message: 'CDK类型不存在' };
+  }
+
+  const items = normalizeOpCdkItems(cdkType.items);
+  if (items.length === 0) {
+    return { code: 400, reason: 'empty_items', message: '该兑换码未配置有效奖励' };
+  }
+
+  const isUnique = cdkType.type === 'unique';
+  const lockKey = isUnique ? `cdk:lock:op:unique:${code}` : `cdk:lock:op:${wuid}:type:${codeRow.cdk_type_id}`;
+  const lockValue = await acquireCdkLock(lockKey);
+  if (lockValue === null) {
+    return { code: 400, reason: 'concurrent', message: '请勿重复提交，稍后再试' };
+  }
+
+  try {
+    const already = await CDKModel.hasRedeemed(wuid, codeRow.cdk_type_id);
+    if (already) {
+      return { code: 400, reason: 'already_redeemed', message: '该类型礼包码已领取，无法重复领取' };
+    }
+
+    if (isUnique) {
+      const upd = await CDKModel.markCodeUsed(code, wuid);
+      if (!upd || upd.affectedRows !== 1) {
+        return { code: 400, reason: 'code_used', message: '该兑换码已被使用' };
+      }
+    }
+
+    let redemptionId: number;
+    try {
+      const ins = await CDKModel.insertRedemption({
+        player_id: wuid,
+        server: serverTag,
+        code,
+        cdk_type_id: codeRow.cdk_type_id,
+        open_id: openId,
+        platform: 'op',
+      });
+      redemptionId = Number(ins.insertId);
+    } catch (e: any) {
+      if (isUnique) {
+        await CDKModel.unmarkCodeUsed(code, wuid).catch(() => {});
+      }
+      if (e?.code === 'ER_DUP_ENTRY') {
+        return { code: 400, reason: 'already_redeemed', message: '该类型礼包码已领取，无法重复领取' };
+      }
+      throw e;
+    }
+
+    return {
+      code: 200,
+      message: 'ok',
+      data: {
+        redemptionId,
+        cdkTypeId: codeRow.cdk_type_id,
+        type: cdkType.type,
+        code,
+        title: cdkType.title,
+        content: cdkType.content,
+        items,
+      },
+    };
+  } finally {
+    await releaseCdkLock(lockKey, lockValue);
+  }
+};
+
+/**
+ * OP 游戏服发奖异常时的核销回滚接口
+ * POST /api/internal/op/cdk/rollback
+ */
+export const rollbackOpInternal = async (evt: H3Event) => {
+  assertOpInternalCdkAuth(evt);
+
+  const body = await readBody(evt);
+  const redemptionId = Number(body?.redemptionId);
+  const wuid = String(body?.wuid ?? '').trim();
+  const code = String(body?.code ?? '').trim();
+  const isUnique = body?.type === 'unique';
+
+  if (!Number.isSafeInteger(redemptionId) || redemptionId <= 0 || !/^[1-9]\d{0,19}$/.test(wuid) || !code || code.length > 64) {
+    return { code: 400, message: '回滚参数无效' };
+  }
+
+  const del = await CDKModel.deleteRedemptionById(redemptionId, wuid, code);
+  let unmarked = 0;
+  if (isUnique && del.affectedRows > 0) {
+    const upd = await CDKModel.unmarkCodeUsed(code, wuid);
+    unmarked = upd.affectedRows || 0;
+  }
+
+  console.warn(`[CDK][op-internal][rollback] wuid=${wuid} code=${code} redemptionId=${redemptionId} deleted=${del.affectedRows} unmarked=${unmarked}`);
+  return { code: 200, data: { deleted: del.affectedRows, unmarked }, message: 'ok' };
 };

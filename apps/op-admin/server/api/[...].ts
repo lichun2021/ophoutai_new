@@ -1395,6 +1395,10 @@ router.get('/admin/cdk/redemptions', defineEventHandler(CDKCtrl.listRedemptions)
 // ========== CDK 兑换（公开，无需登录） ==========
 router.post('/client/cdk/redeem', defineEventHandler(CDKCtrl.redeem));
 
+// ========== OP 游戏服内网直连 CDK 核销与发奖回滚 ==========
+router.post('/internal/op/cdk/redeem', defineEventHandler(CDKCtrl.redeemOpInternal));
+router.post('/internal/op/cdk/rollback', defineEventHandler(CDKCtrl.rollbackOpInternal));
+
 /**
  * 获取CDK领取可用的游戏服务器列表（公开接口）
  * @route GET /api/client/cdk/servers
