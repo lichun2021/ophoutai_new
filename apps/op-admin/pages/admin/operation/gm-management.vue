@@ -1799,7 +1799,7 @@ const handleDeletePlayer = async (player: Player) => {
     const confirmed = confirm(`⚠️ 警告：确认要删除玩家 ${player.name} (ID: ${player.id}) 吗？\n\n此操作不可逆，请谨慎操作！`);
     if (!confirmed) return;
     
-    await $fetch('/api/gm/delete-player', {
+    const response: any = await $fetch('/api/gm/delete-player', {
       method: 'POST',
       headers: getAuthHeaders(),
       body: {
@@ -1808,6 +1808,7 @@ const handleDeletePlayer = async (player: Player) => {
       }
     });
     
+    if (!response?.success) throw new Error(response?.message || '删除角色失败');
     toast.add({
       title: '删除成功',
       description: `已删除玩家 ${player.name}`,
