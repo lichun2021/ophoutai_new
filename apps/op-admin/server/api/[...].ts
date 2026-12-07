@@ -18,6 +18,7 @@ import * as SteamPaymentCtrl from '../controller/steamPayment';
 import * as CDKCtrl from '../controller/cdk';
 import * as ServerCfgCtrl from '../controller/serverConfig';
 import * as GmLogsCtrl from '../controller/gmLogs';
+import * as PlayerMessagesCtrl from '../controller/playerMessages';
 import { getGameDatabases } from '../db/gameDb';
 import { listActive, listCdkRedeemable, extractWorldIdFromBName } from '../model/gameServers';
 
@@ -1380,6 +1381,12 @@ router.get('/admin/server-status', defineEventHandler(async (event) => {
   const data = results.map((r) => r.status === 'fulfilled' ? r.value : null).filter(Boolean);
   return { success: true, data };
 }));
+
+// ========== 玩家留言板与落地页配置（仅超级管理员）==========
+router.get('/admin/player-messages', adminWrap(PlayerMessagesCtrl.listPlayerMessages, '查询玩家留言列表'));
+router.put('/admin/player-messages/:id', adminWrap(PlayerMessagesCtrl.updatePlayerMessage, '更新玩家留言状态'));
+router.get('/admin/landing-config', adminWrap(PlayerMessagesCtrl.getAdminLandingConfig, '获取落地页配置'));
+router.post('/admin/landing-config', adminWrap(PlayerMessagesCtrl.saveAdminLandingConfig, '保存落地页配置'));
 
 // ========== CDK 管理接口 ==========
 // 类型

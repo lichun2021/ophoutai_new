@@ -381,6 +381,22 @@
                 </template>
                 玩家充值
               </UButton>
+              <!-- 玩家留言管理 - 只有超级管理员可见 -->
+              <UButton 
+                v-if="isSuperAdmin"
+                :to="'/admin/operation/player-messages'"
+                variant="ghost" 
+                color="gray"
+                :class="{ 'nav-active': route.path === '/admin/operation/player-messages' }"
+                class="nav-subitem"
+                justify="start"
+                size="sm"
+              >
+                <template #leading>
+                  <UIcon name="i-heroicons-chat-bubble-left-ellipsis" class="w-4 h-4" />
+                </template>
+                玩家留言
+              </UButton>
               <!-- 系统参数 - 只有超级管理员可见 -->
               <UButton 
                 v-if="isSuperAdmin"

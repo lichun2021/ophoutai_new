@@ -17,7 +17,7 @@ onMounted(() => {
   authStore.init();
   const path = authStore.isLoggedIn
     ? (authStore.isUser ? '/user/home' : '/home')
-    : '/admin/login';
+    : '/user/login';
   navigateTo(path, { replace: true });
 });
 </script>

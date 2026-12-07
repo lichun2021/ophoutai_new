@@ -5,6 +5,7 @@ import * as PaymentCtrl from '../controller/payment';
 import * as UserClientCtrl from '../controller/userClient';
 import * as CDKCtrl from '../controller/cdk';
 import * as BenefitsCtrl from '../controller/benefits';
+import * as LandingCtrl from '../controller/landing';
 import { listActive, listCdkRedeemable } from '../model/gameServers';
 import * as SystemParamsCtrl from '../controller/systemParams';
 import * as PaymentSettingsCtrl from '../controller/paymentSettings';
@@ -58,6 +59,8 @@ const withLogging = (handler: Function, apiName: string) => {
           pathname === '/api/user/captcha' ||
           pathname === '/api/user/check' ||
           pathname === '/api/user/check-channel' ||
+          pathname === '/api/user/landing-config' ||
+          pathname === '/api/user/feedback' ||
           // pathname === '/api/user/token' ||  // 已禁用
           pathname === '/api/client/cdk/servers' ||
           pathname === '/api/client/cdk/redeem' ||
@@ -112,6 +115,18 @@ router.post('/user/check', defineEventHandler(UserCtrl.checkUser));
  * @route GET /api/user/check-channel
  */
 router.get('/user/check-channel', defineEventHandler(UserCtrl.checkChannelStatus));
+
+/**
+ * 推广落地页公开配置
+ * @route GET /api/user/landing-config
+ */
+router.get('/user/landing-config', withLogging(LandingCtrl.getLandingConfig, '获取落地页公开配置'));
+
+/**
+ * 联系我们 - 玩家公开留言提交（只写不公开列表）
+ * @route POST /api/user/feedback
+ */
+router.post('/user/feedback', withLogging(LandingCtrl.submitPlayerFeedback, '玩家留言提交'));
 
 /**
  * 用户网页登录

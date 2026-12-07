@@ -47,6 +47,18 @@
           <span class="sn-icon">📦</span>
           <span>购买记录</span>
         </NuxtLink>
+        <NuxtLink to="/user/cdk-redeem" class="sn-item" :class="{ active: $route.path === '/user/cdk-redeem' }">
+          <span class="sn-icon">🎟️</span>
+          <span>CDK兑换</span>
+        </NuxtLink>
+        <NuxtLink to="/user/profile" class="sn-item" :class="{ active: $route.path === '/user/profile' }">
+          <span class="sn-icon">👤</span>
+          <span>个人资料</span>
+        </NuxtLink>
+        <NuxtLink to="/user/register#contact" class="sn-item">
+          <span class="sn-icon">💬</span>
+          <span>联系客服</span>
+        </NuxtLink>
       </nav>
 
       <div class="sidebar-bottom">
@@ -165,6 +177,7 @@ const pageTitles = {
   '/user/recharge': '充值记录',
   '/user/mall': '礼包商城',
   '/user/orders': '购买记录',
+  '/user/cdk-redeem': 'CDK 兑换',
   '/user/profile': '个人资料',
   '/user/benefits': '权益中心',
   '/user/card-payment': '购买月卡',
@@ -178,7 +191,9 @@ const menuItems = [
   { to: '/user/recharge', label: '充值记录', emoji: '📋' },
   { to: '/user/mall', label: '礼包商城', emoji: '🎁' },
   { to: '/user/orders', label: '购买记录', emoji: '📦' },
+  { to: '/user/cdk-redeem', label: 'CDK兑换', emoji: '🎟️' },
   { to: '/user/profile', label: '个人资料', emoji: '👤' },
+  { to: '/user/register#contact', label: '联系客服', emoji: '💬' },
 ];
 
 const toggleMobileMenu = () => { mobileMenuOpen.value = !mobileMenuOpen.value; };

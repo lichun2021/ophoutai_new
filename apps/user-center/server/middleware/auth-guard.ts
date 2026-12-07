@@ -46,6 +46,8 @@ export default defineEventHandler(async (event) => {
       path === '/api/user/captcha' ||
       path === '/api/user/check-channel' ||
       path === '/api/user/check' ||
+      path === '/api/user/landing-config' ||
+      path === '/api/user/feedback' ||
       // Google 2FA 绑定（对外开放以便初始化流程）
       path === '/api/admin/2fa/generate' ||
       path === '/api/admin/2fa/confirm' ||
