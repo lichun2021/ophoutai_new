@@ -827,6 +827,10 @@
     "name": "S-老鹰的刀",
     "category": "equipment"
   },
+  "32626": {
+    "name": "五老星·萨坦圣的拐杖",
+    "category": "equipment"
+  },
   "40001": {
     "name": "经验药水(小)",
     "category": "item"
@@ -12919,6 +12923,26 @@
     "name": "艾格赫德·山智5级专属珠宝袋",
     "category": "item"
   },
+  "44380": {
+    "name": "艾格赫德·佐罗1级专属珠宝袋",
+    "category": "item"
+  },
+  "44381": {
+    "name": "艾格赫德·佐罗2级专属珠宝袋",
+    "category": "item"
+  },
+  "44382": {
+    "name": "艾格赫德·佐罗3级专属珠宝袋",
+    "category": "item"
+  },
+  "44383": {
+    "name": "艾格赫德·佐罗4级专属珠宝袋",
+    "category": "item"
+  },
+  "44384": {
+    "name": "艾格赫德·佐罗5级专属珠宝袋",
+    "category": "item"
+  },
   "45001": {
     "name": "60级占岛宝箱",
     "category": "item"
@@ -21227,6 +21251,10 @@
     "name": "S-老鹰碎片",
     "category": "partner_fragment"
   },
+  "60626": {
+    "name": "五老星·萨坦圣碎片",
+    "category": "partner_fragment"
+  },
   "80101": {
     "name": "物攻晶石",
     "category": "stone"
@@ -23101,6 +23129,18 @@
   },
   "90358": {
     "name": "2026重阳幸运秘宝之地抽奖券",
+    "category": "item"
+  },
+  "90359": {
+    "name": "2026小雪幸运庆典抽奖券",
+    "category": "item"
+  },
+  "90360": {
+    "name": "2026小雪幸运庆典兑换币",
+    "category": "item"
+  },
+  "90361": {
+    "name": "2026小雪幸运秘宝之地抽奖券",
     "category": "item"
   },
   "91001": {
@@ -26081,6 +26121,10 @@
   },
   "112625": {
     "name": "S-老鹰的刀碎片",
+    "category": "item"
+  },
+  "112626": {
+    "name": "五老星·萨坦圣的拐杖碎片",
     "category": "item"
   },
   "120000": {
@@ -42155,6 +42199,182 @@
     "name": "起航兑换币（4）",
     "category": "item"
   },
+  "257408": {
+    "name": "五老星·萨坦圣预约限定头像",
+    "category": "item"
+  },
+  "257409": {
+    "name": "五老星·萨坦圣头像",
+    "category": "item"
+  },
+  "257410": {
+    "name": "五老星·萨坦圣选择包",
+    "category": "item"
+  },
+  "257411": {
+    "name": "回归礼包",
+    "category": "item"
+  },
+  "257412": {
+    "name": "星曜宝盒",
+    "category": "item"
+  },
+  "257413": {
+    "name": "幻彩宝盒",
+    "category": "item"
+  },
+  "257414": {
+    "name": "伙伴礼包",
+    "category": "item"
+  },
+  "257415": {
+    "name": "集体预约回馈1",
+    "category": "item"
+  },
+  "257416": {
+    "name": "集体预约回馈2",
+    "category": "item"
+  },
+  "257417": {
+    "name": "集体预约回馈3",
+    "category": "item"
+  },
+  "257418": {
+    "name": "五老星·萨坦圣礼券",
+    "category": "item"
+  },
+  "257419": {
+    "name": "五老星·萨坦圣礼包",
+    "category": "item"
+  },
+  "257420": {
+    "name": "登录礼包",
+    "category": "item"
+  },
+  "257421": {
+    "name": "下载礼包",
+    "category": "item"
+  },
+  "257422": {
+    "name": "初遇礼包",
+    "category": "item"
+  },
+  "257423": {
+    "name": "UR角色&专属碎片自选包",
+    "category": "item"
+  },
+  "257424": {
+    "name": "SSS角色碎片自选礼包",
+    "category": "item"
+  },
+  "257425": {
+    "name": "和之国·大妈角色礼包",
+    "category": "item"
+  },
+  "257426": {
+    "name": "十号船长·库赞角色礼包",
+    "category": "item"
+  },
+  "257427": {
+    "name": "新四皇·黑胡子角色礼包",
+    "category": "item"
+  },
+  "257428": {
+    "name": "五档·路飞角色礼包",
+    "category": "item"
+  },
+  "257429": {
+    "name": "罗杰角色礼包",
+    "category": "item"
+  },
+  "257430": {
+    "name": "炎帝·萨波角色礼包",
+    "category": "item"
+  },
+  "257431": {
+    "name": "艾格赫德·路飞角色礼包",
+    "category": "item"
+  },
+  "257432": {
+    "name": "艾格赫德·佐罗角色礼包",
+    "category": "item"
+  },
+  "257433": {
+    "name": "少年英雄·可比角色礼包",
+    "category": "item"
+  },
+  "257434": {
+    "name": "海军英雄·戈普角色礼包",
+    "category": "item"
+  },
+  "257435": {
+    "name": "大剑豪·米霍克角色礼包",
+    "category": "item"
+  },
+  "257436": {
+    "name": "大和角色礼包",
+    "category": "item"
+  },
+  "257437": {
+    "name": "艾格赫德·山智角色礼包",
+    "category": "item"
+  },
+  "257438": {
+    "name": "艾格赫德·邦尼角色礼包",
+    "category": "item"
+  },
+  "257439": {
+    "name": "觉醒形态· 鲁兹角色礼包",
+    "category": "item"
+  },
+  "257440": {
+    "name": "一号船长·巴杰斯角色礼包",
+    "category": "item"
+  },
+  "257441": {
+    "name": "烬角色礼包",
+    "category": "item"
+  },
+  "257442": {
+    "name": "元气礼盒",
+    "category": "item"
+  },
+  "257443": {
+    "name": "星光礼盒",
+    "category": "item"
+  },
+  "257444": {
+    "name": "炫彩礼盒",
+    "category": "item"
+  },
+  "257445": {
+    "name": "华丽礼盒",
+    "category": "item"
+  },
+  "257446": {
+    "name": "至臻礼盒",
+    "category": "item"
+  },
+  "257447": {
+    "name": "璀璨·元气礼盒",
+    "category": "item"
+  },
+  "257448": {
+    "name": "璀璨·星光礼盒",
+    "category": "item"
+  },
+  "257449": {
+    "name": "璀璨·炫彩礼盒",
+    "category": "item"
+  },
+  "257450": {
+    "name": "璀璨·华丽礼盒",
+    "category": "item"
+  },
+  "257451": {
+    "name": "璀璨·至臻礼盒",
+    "category": "item"
+  },
   "257452": {
     "name": "2026霜降骰子",
     "category": "item"
@@ -42279,12 +42499,472 @@
     "name": "2026霜降珠宝高级选择包",
     "category": "item"
   },
+  "257483": {
+    "name": "回忆争锋币",
+    "category": "item"
+  },
   "257485": {
     "name": "双十一许愿兑换币",
     "category": "item"
   },
   "257486": {
     "name": "双十一幸运许愿币",
+    "category": "item"
+  },
+  "257487": {
+    "name": "甚平聊天气泡",
+    "category": "item"
+  },
+  "257488": {
+    "name": "回归伙伴碎片自选宝箱",
+    "category": "item"
+  },
+  "257489": {
+    "name": "回归伙伴专属碎片自选宝箱",
+    "category": "item"
+  },
+  "257490": {
+    "name": "回归伙伴珠宝自选宝箱",
+    "category": "item"
+  },
+  "257492": {
+    "name": "艾格赫德·路飞专属星石箱",
+    "category": "item"
+  },
+  "257493": {
+    "name": "一号船长·巴杰斯专属星石箱",
+    "category": "item"
+  },
+  "257494": {
+    "name": "佐罗十郎专属星石箱",
+    "category": "item"
+  },
+  "257495": {
+    "name": "薇薇X莉贝卡专属星石箱",
+    "category": "item"
+  },
+  "257496": {
+    "name": "新世界·德雷克专属星石箱",
+    "category": "item"
+  },
+  "257497": {
+    "name": "新世界·基德专属星石箱",
+    "category": "item"
+  },
+  "257498": {
+    "name": "阿保专属星石箱",
+    "category": "item"
+  },
+  "257499": {
+    "name": "乌鲁吉专属星石箱",
+    "category": "item"
+  },
+  "257500": {
+    "name": "UR角色碎片自选包",
+    "category": "item"
+  },
+  "257501": {
+    "name": "2026双十一骰子",
+    "category": "item"
+  },
+  "257502": {
+    "name": "2026双十一游园兑换券",
+    "category": "item"
+  },
+  "257503": {
+    "name": "2026双十一兑换币",
+    "category": "item"
+  },
+  "257504": {
+    "name": "2026双十一鸿利券",
+    "category": "item"
+  },
+  "257505": {
+    "name": "2026双十一珠宝兑换券",
+    "category": "item"
+  },
+  "257506": {
+    "name": "2026双十一兑换币幸运福袋",
+    "category": "item"
+  },
+  "257507": {
+    "name": "2026双十一礼盒",
+    "category": "item"
+  },
+  "257508": {
+    "name": "2026双十一兑换币福袋",
+    "category": "item"
+  },
+  "257509": {
+    "name": "2026双十一传说时装券福袋",
+    "category": "item"
+  },
+  "257510": {
+    "name": "2026双十一钻石红包",
+    "category": "item"
+  },
+  "257511": {
+    "name": "2026双十一回馈包",
+    "category": "item"
+  },
+  "257512": {
+    "name": "2026双十一福袋奖券",
+    "category": "item"
+  },
+  "257513": {
+    "name": "2026双十一福袋典藏奖券",
+    "category": "item"
+  },
+  "257514": {
+    "name": "2026双十一团购福袋一",
+    "category": "item"
+  },
+  "257515": {
+    "name": "2026双十一团购福袋二",
+    "category": "item"
+  },
+  "257516": {
+    "name": "2026双十一团购福袋三",
+    "category": "item"
+  },
+  "257517": {
+    "name": "2026双十一团购福袋四",
+    "category": "item"
+  },
+  "257518": {
+    "name": "2026双十一团购福袋五",
+    "category": "item"
+  },
+  "257519": {
+    "name": "2026双十一团购福袋六",
+    "category": "item"
+  },
+  "257520": {
+    "name": "2026双十一团购福袋七",
+    "category": "item"
+  },
+  "257521": {
+    "name": "双十一通行证经验",
+    "category": "item"
+  },
+  "257522": {
+    "name": "双十一福灯·普通",
+    "category": "item"
+  },
+  "257523": {
+    "name": "双十一福灯·稀有",
+    "category": "item"
+  },
+  "257524": {
+    "name": "双十一福灯·高级",
+    "category": "item"
+  },
+  "257525": {
+    "name": "双十一福灯·豪华",
+    "category": "item"
+  },
+  "257526": {
+    "name": "双十一福灯·至尊",
+    "category": "item"
+  },
+  "257527": {
+    "name": "2026双十一鸿利券/珠宝兑换券自选宝箱",
+    "category": "item"
+  },
+  "257528": {
+    "name": "2026双十一转盘币自选礼包",
+    "category": "item"
+  },
+  "257529": {
+    "name": "2026双十一珠宝初级选择包",
+    "category": "item"
+  },
+  "257530": {
+    "name": "2026双十一珠宝中级选择包",
+    "category": "item"
+  },
+  "257531": {
+    "name": "2026双十一珠宝高级选择包",
+    "category": "item"
+  },
+  "257532": {
+    "name": "双十一UR伙伴&专属碎片自选宝箱",
+    "category": "item"
+  },
+  "257533": {
+    "name": "双十一UR伙伴碎片随机宝箱",
+    "category": "item"
+  },
+  "257534": {
+    "name": "双十一伙伴&专属碎片随机宝箱",
+    "category": "item"
+  },
+  "257535": {
+    "name": "藏宝图碎片1",
+    "category": "item"
+  },
+  "257536": {
+    "name": "藏宝图碎片2",
+    "category": "item"
+  },
+  "257537": {
+    "name": "藏宝图碎片3",
+    "category": "item"
+  },
+  "257538": {
+    "name": "藏宝图碎片4",
+    "category": "item"
+  },
+  "257539": {
+    "name": "藏宝图碎片5",
+    "category": "item"
+  },
+  "257540": {
+    "name": "藏宝图碎片6",
+    "category": "item"
+  },
+  "257541": {
+    "name": "藏宝图碎片随机包",
+    "category": "item"
+  },
+  "257542": {
+    "name": "双十一伙伴碎片随机宝箱",
+    "category": "item"
+  },
+  "257543": {
+    "name": "双十一SSS专属星石自选",
+    "category": "item"
+  },
+  "257544": {
+    "name": "SSS专属星石自选包III",
+    "category": "item"
+  },
+  "257545": {
+    "name": "宝藏争夺币",
+    "category": "item"
+  },
+  "257546": {
+    "name": "SSS角色碎片自选礼包",
+    "category": "item"
+  },
+  "257547": {
+    "name": "SSS角色专属碎片自选礼包",
+    "category": "item"
+  },
+  "257548": {
+    "name": "2026立冬转盘币自选礼包",
+    "category": "item"
+  },
+  "257549": {
+    "name": "2026立冬珠宝初级选择包",
+    "category": "item"
+  },
+  "257550": {
+    "name": "2026立冬珠宝中级选择包",
+    "category": "item"
+  },
+  "257551": {
+    "name": "2026立冬珠宝高级选择包",
+    "category": "item"
+  },
+  "257552": {
+    "name": "七日挑战券（7）",
+    "category": "item"
+  },
+  "257553": {
+    "name": "七日挑战积分",
+    "category": "item"
+  },
+  "257554": {
+    "name": "回忆争锋赛冠军纪念旗",
+    "category": "item"
+  },
+  "257555": {
+    "name": "回忆争锋赛亚军纪念旗",
+    "category": "item"
+  },
+  "257556": {
+    "name": "回忆争锋赛季军纪念旗",
+    "category": "item"
+  },
+  "257557": {
+    "name": "2026小雪骰子",
+    "category": "item"
+  },
+  "257558": {
+    "name": "2026小雪游园兑换券",
+    "category": "item"
+  },
+  "257559": {
+    "name": "2026小雪兑换币",
+    "category": "item"
+  },
+  "257560": {
+    "name": "2026小雪鸿利券",
+    "category": "item"
+  },
+  "257561": {
+    "name": "2026小雪珠宝兑换券",
+    "category": "item"
+  },
+  "257562": {
+    "name": "2026小雪兑换币幸运福袋",
+    "category": "item"
+  },
+  "257563": {
+    "name": "2026小雪礼盒",
+    "category": "item"
+  },
+  "257564": {
+    "name": "2026小雪兑换币福袋",
+    "category": "item"
+  },
+  "257565": {
+    "name": "2026小雪传说时装券福袋",
+    "category": "item"
+  },
+  "257566": {
+    "name": "2026小雪钻石红包",
+    "category": "item"
+  },
+  "257567": {
+    "name": "2026小雪回馈包",
+    "category": "item"
+  },
+  "257568": {
+    "name": "2026小雪福袋奖券",
+    "category": "item"
+  },
+  "257569": {
+    "name": "2026小雪福袋典藏奖券",
+    "category": "item"
+  },
+  "257570": {
+    "name": "2026小雪团购福袋一",
+    "category": "item"
+  },
+  "257571": {
+    "name": "2026小雪团购福袋二",
+    "category": "item"
+  },
+  "257572": {
+    "name": "2026小雪团购福袋三",
+    "category": "item"
+  },
+  "257573": {
+    "name": "2026小雪团购福袋四",
+    "category": "item"
+  },
+  "257574": {
+    "name": "2026小雪团购福袋五",
+    "category": "item"
+  },
+  "257575": {
+    "name": "2026小雪团购福袋六",
+    "category": "item"
+  },
+  "257576": {
+    "name": "2026小雪团购福袋七",
+    "category": "item"
+  },
+  "257577": {
+    "name": "小雪通行证经验",
+    "category": "item"
+  },
+  "257578": {
+    "name": "小雪福灯·普通",
+    "category": "item"
+  },
+  "257579": {
+    "name": "小雪福灯·稀有",
+    "category": "item"
+  },
+  "257580": {
+    "name": "小雪福灯·高级",
+    "category": "item"
+  },
+  "257581": {
+    "name": "小雪福灯·豪华",
+    "category": "item"
+  },
+  "257582": {
+    "name": "小雪福灯·至尊",
+    "category": "item"
+  },
+  "257583": {
+    "name": "2026小雪鸿利券/珠宝兑换券自选宝箱",
+    "category": "item"
+  },
+  "257584": {
+    "name": "2026小雪转盘币自选礼包",
+    "category": "item"
+  },
+  "257585": {
+    "name": "2026小雪珠宝初级选择包",
+    "category": "item"
+  },
+  "257586": {
+    "name": "2026小雪珠宝中级选择包",
+    "category": "item"
+  },
+  "257587": {
+    "name": "2026小雪珠宝高级选择包",
+    "category": "item"
+  },
+  "257588": {
+    "name": "2026小雪幸运专属自选宝箱",
+    "category": "item"
+  },
+  "257589": {
+    "name": "2026小雪幸运庆典红包",
+    "category": "item"
+  },
+  "257590": {
+    "name": "2026小雪幸运庆典通行证经验",
+    "category": "item"
+  },
+  "257592": {
+    "name": "艾格赫德·佐罗珠宝库钥匙",
+    "category": "item"
+  },
+  "257593": {
+    "name": "少年英雄·可比特惠随机包",
+    "category": "item"
+  },
+  "257594": {
+    "name": "1级珠宝袋选择包",
+    "category": "item"
+  },
+  "257595": {
+    "name": "神秘珠宝库兑换币",
+    "category": "item"
+  },
+  "257596": {
+    "name": "2026冬日珠宝初级选择包",
+    "category": "item"
+  },
+  "257597": {
+    "name": "2026冬日珠宝中级选择包",
+    "category": "item"
+  },
+  "257598": {
+    "name": "2026冬日珠宝高级选择包",
+    "category": "item"
+  },
+  "257599": {
+    "name": "攀登币(4)",
+    "category": "item"
+  },
+  "257600": {
+    "name": "攀登兑换币(4)",
+    "category": "item"
+  },
+  "257601": {
+    "name": "2026冬日转盘币自选礼包",
+    "category": "item"
+  },
+  "257602": {
+    "name": "S2远洋航线兑换币",
     "category": "item"
   },
   "300001": {
@@ -42357,6 +43037,10 @@
   },
   "300026": {
     "name": "闪光币",
+    "category": "item"
+  },
+  "300027": {
+    "name": "牛鬼币",
     "category": "item"
   },
   "300100": {
@@ -42613,6 +43297,38 @@
   },
   "301059": {
     "name": "五档·路飞专属星石",
+    "category": "item"
+  },
+  "301060": {
+    "name": "艾格赫德·路飞专属星石",
+    "category": "item"
+  },
+  "301061": {
+    "name": "一号船长·巴杰斯专属星石",
+    "category": "item"
+  },
+  "301062": {
+    "name": "佐罗十郎专属星石",
+    "category": "item"
+  },
+  "301063": {
+    "name": "薇薇X莉贝卡专属星石",
+    "category": "item"
+  },
+  "301064": {
+    "name": "新世界·德雷克专属星石",
+    "category": "item"
+  },
+  "301065": {
+    "name": "新世界·基德专属星石",
+    "category": "item"
+  },
+  "301066": {
+    "name": "阿保专属星石",
+    "category": "item"
+  },
+  "301067": {
+    "name": "乌鲁吉专属星石",
     "category": "item"
   },
   "1000001": {
