@@ -5,8 +5,7 @@
    Warm-Cool tension palette, Plus Jakarta Sans, No-Line Rule
    ============================================================ */
 
-/* Google Font */
-@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,200..800;1,200..800&display=swap');
+/* 使用系统高质量中英文字体栈，严禁引入 Google Fonts 等海外渲染阻塞外链 */
 
 :root {
   /* ---- Surface Hierarchy ---- */
@@ -53,7 +52,7 @@
   --radius-xl:  3rem;      /* 48px — pill buttons */
 
   /* ---- Typography ---- */
-  --font-family: 'Plus Jakarta Sans', 'PingFang SC', 'Helvetica Neue', system-ui, sans-serif;
+  --font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', system-ui, sans-serif;
 
   /* ---- Misc ---- */
   --glass-bg:   rgba(255,244,243,0.7);

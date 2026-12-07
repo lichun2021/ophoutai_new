@@ -11,9 +11,9 @@ export default defineNuxtConfig({
         { name: 'keywords', content: '量子发行,代理后台,游戏发行' }
       ],
       link: [
-        { rel: 'icon', type: 'image/svg+xml', href: '/quantum-icon.svg' },
+        { rel: 'icon', type: 'image/png', href: '/images/game-icon-op.png' },
         { rel: 'icon', type: 'image/x-icon', href: '/favicon.ico' },
-        { rel: 'apple-touch-icon', href: '/quantum-icon.svg' }
+        { rel: 'apple-touch-icon', href: '/images/game-icon-op.png' }
       ]
     }
   },

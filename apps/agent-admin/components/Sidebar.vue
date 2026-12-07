@@ -3,7 +3,7 @@
     <!-- Logo 区域 -->
     <div class="sidebar-header">
       <div class="logo-container">
-        <img src="/logo.svg" alt="Logo" class="logo" />
+        <img src="/images/game-icon-op.png" alt="启航" class="logo object-contain" />
         <span v-if="!collapsed" class="brand-name">量子发行</span>
       </div>
     </div>

@@ -7,6 +7,7 @@
     <div class="login-box">
       <!-- Logo -->
       <div class="login-logo">
+        <img src="/images/game-icon-op.png" alt="启航" class="logo-img" />
         <h1 class="logo-title">会员中心</h1>
         <p class="logo-sub">登录以管理您的账户</p>
       </div>
@@ -200,9 +201,11 @@ onMounted(() => { checkUrlParams(); });
   margin-bottom: 36px;
 }
 .logo-img {
-  width: 64px; height: 64px;
-  margin-bottom: 12px;
-  filter: drop-shadow(0 4px 12px rgba(168,50,6,0.25));
+  display: block;
+  width: 72px; height: 72px;
+  object-fit: contain;
+  margin: 0 auto 12px;
+  filter: drop-shadow(0 4px 12px rgba(168,50,6,0.2));
 }
 .logo-title {
   margin: 0 0 8px;

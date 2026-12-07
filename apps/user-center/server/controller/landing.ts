@@ -204,7 +204,7 @@ export const getLandingConfig = async (evt: H3Event) => {
       game: {
         game_code: gameRow?.game_code || requestedGameCode,
         game_name: gameRow?.game_name || '启航',
-        icon_url: gameRow?.icon_url || '/logo-warm.svg',
+        icon_url: gameRow?.icon_url || '/images/game-icon-op.png',
         supported_devices: gameRow?.supported_devices || 'All',
         android_download_url: gameRow?.android_download_url || '',
         ios_download_url: gameRow?.ios_download_url || '',

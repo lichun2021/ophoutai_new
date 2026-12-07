@@ -5,7 +5,7 @@
     <aside class="pc-sidebar">
       <div class="sidebar-brand">
         <div class="brand-logo">
-          <img src="/logo-warm.svg" alt="logo" class="brand-icon" />
+          <img src="/images/game-icon-op.png" alt="启航" class="brand-icon" />
         </div>
         <span class="brand-name">会员中心</span>
       </div>

@@ -5,7 +5,7 @@
       <div class="container header-inner">
         <a href="#top" class="brand-link" @click.prevent="scrollToSection('top')">
           <img
-            :src="gameInfo.icon_url || '/logo-warm.svg'"
+            :src="gameInfo.icon_url || '/images/game-icon-op.png'"
             :alt="`${gameInfo.game_name} 图标`"
             class="brand-icon"
             width="36"
@@ -107,7 +107,7 @@
         <div class="app-header-row">
           <div class="app-identity">
             <img
-              :src="gameInfo.icon_url || '/logo-warm.svg'"
+              :src="gameInfo.icon_url || '/images/game-icon-op.png'"
               :alt="`${gameInfo.game_name} 图标`"
               class="app-icon"
               width="72"
@@ -1034,7 +1034,7 @@ const configLoading = ref(true);
 const gameInfo = reactive({
   game_code: 'op',
   game_name: '启航',
-  icon_url: '/logo-warm.svg',
+  icon_url: '/images/game-icon-op.png',
   supported_devices: 'All',
   android_download_url: '',
   ios_download_url: '',
@@ -1251,13 +1251,23 @@ const regCaptcha = reactive({
   error: false,
 });
 
+async function fetchWithTimeout(input: string, init: RequestInit = {}, timeoutMs = 10000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function fetchRegCaptcha() {
   regCaptcha.loading = true;
   regCaptcha.error = false;
   regCaptcha.image = '';
   regForm.captchaInput = '';
   try {
-    const res = await fetch('/api/user/captcha');
+    const res = await fetchWithTimeout('/api/user/captcha', {}, 10000);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     if (!data?.token || !data?.image) throw new Error('验证码异常');
@@ -1414,7 +1424,7 @@ async function fetchFbCaptcha() {
   fbCaptcha.image = '';
   fbForm.captchaInput = '';
   try {
-    const res = await fetch('/api/user/captcha');
+    const res = await fetchWithTimeout('/api/user/captcha', {}, 10000);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     if (!data?.token || !data?.image) throw new Error('验证码异常');
@@ -1518,7 +1528,7 @@ async function loadLandingConfig() {
     const params = new URLSearchParams();
     if (urlParams.channel_code) params.set('c', urlParams.channel_code);
     if (urlParams.game_code) params.set('g', urlParams.game_code);
-    const res = await fetch(`/api/user/landing-config?${params.toString()}`);
+    const res = await fetchWithTimeout(`/api/user/landing-config?${params.toString()}`, {}, 10000);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const payload = await res.json();
     const d = payload?.data;
@@ -1687,12 +1697,14 @@ useHead(() => ({
 }
 
 .brand-icon {
-  width: 36px;
-  height: 36px;
+  width: 38px;
+  height: 38px;
   border-radius: 10px;
-  object-fit: cover;
+  object-fit: contain;
+  padding: 2px;
+  background: var(--surface-container-low);
   flex-shrink: 0;
-  box-shadow: 0 4px 12px rgba(168, 50, 6, 0.18);
+  box-shadow: 0 4px 12px rgba(168, 50, 6, 0.14);
 }
 
 .brand-text {
@@ -2024,13 +2036,15 @@ useHead(() => ({
 }
 
 .app-icon {
-  width: 72px;
-  height: 72px;
+  width: 76px;
+  height: 76px;
   border-radius: 18px;
-  object-fit: cover;
+  object-fit: contain;
+  padding: 5px;
+  box-sizing: border-box;
   flex-shrink: 0;
-  background: var(--surface-container-low);
-  box-shadow: 0 10px 24px rgba(168, 50, 6, 0.2);
+  background: linear-gradient(145deg, #ffffff, var(--surface-container-low));
+  box-shadow: 0 10px 24px rgba(168, 50, 6, 0.16);
 }
 
 .app-meta {
