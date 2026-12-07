@@ -1,11 +1,20 @@
 import { H3Event, readBody, getQuery, getHeader, createError } from 'h3';
 import crypto from 'node:crypto';
 import { isIPv4 } from 'node:net';
-import { gameDbSql } from '../db/gameDb';
 import * as CDKModel from '../model/cdk';
 import { getChinaTime } from '../utils/timezone';
-import { IdipClient } from './gmport';
-import { getByIdentifier as getGameServerByIdentifier } from '../model/gameServers';
+import {
+  GmInterClient,
+  MAIL_RESULT_UNKNOWN,
+  normalizeWorldId,
+  normalizeWuid,
+  type GmMailItem,
+} from '../utils/gmInterClient';
+import {
+  extractWorldIdFromBName,
+  getByIdentifier as getGameServerByIdentifier,
+  type GameServerConfig,
+} from '../model/gameServers';
 import { getRedisCluster } from '../utils/redis-cluster';
 
 // ===== Redis 分布式锁 =====
@@ -46,22 +55,36 @@ const releaseCdkLock = async (lockKey: string, lockValue: string): Promise<void>
   }
 };
 
-// 按区服动态创建 IdipClient（优先使用 GameServers.webhost）
-const createIdipClientForServer = async (identifier: string): Promise<IdipClient> => {
-  const cfg = await getGameServerByIdentifier(identifier).catch(() => null);
-  const rawBase = (cfg?.webhost || process.env.GM_BASE_URL || '').replace(/\/+$/, '');
-  const baseURL = rawBase.includes('/script') ? rawBase : `${rawBase}/script`;
-  const timeoutMs = parseInt(process.env.GM_TIMEOUT_MS || '10000');
-  return new IdipClient({ baseURL, directMode: true, timeoutMs });
+// 创建 OP 游戏 Inter 客户端（优先使用 GM_INTER_BASE_URL，回退 GameServers.webhost）
+const createOpGmInterClient = (serverCfg: GameServerConfig): GmInterClient => {
+  const baseUrl = String(process.env.GM_INTER_BASE_URL || serverCfg.webhost || '').trim();
+  const secret = String(process.env.GM_INTER_SECRET || '').trim();
+  const timeoutMs = parseInt(process.env.GM_TIMEOUT_MS || '10000', 10);
+  return new GmInterClient({ baseUrl, secret, timeoutMs });
 };
 
-// 根据 server 参数解析 GameServers 配置
+// 解析 OP 区服 worldId（优先 server_id，其次从 bname 提取）
+const resolveOpWorldId = (serverCfg: GameServerConfig, rawServer: string): number => {
+  if (serverCfg.server_id != null) {
+    return normalizeWorldId(serverCfg.server_id);
+  }
+  const fromBName = serverCfg.bname ? extractWorldIdFromBName(serverCfg.bname) : null;
+  if (fromBName != null) {
+    return normalizeWorldId(fromBName);
+  }
+  return normalizeWorldId(rawServer);
+};
+
+// 根据 server 参数解析 GameServers 配置（校验启用且允许 CDK 领取）
 const getServerConfigByInput = async (server: string) => {
   const cfg = await getGameServerByIdentifier(server).catch(() => null);
-  if (!cfg || cfg.is_active === 0) {
-    throw createError({ status: 400, message: `未找到或未启用的游戏服务器配置: ${server}` });
+  if (!cfg || Number(cfg.is_active) === 0) {
+    return { error: `未找到或未启用的游戏服务器配置: ${server}` };
   }
-  return cfg;
+  if (Number(cfg.allow_cdk_redeem) === 0) {
+    return { error: '该区服暂未开放 CDK 领取' };
+  }
+  return { cfg };
 };
 
 // ========== 管理端：CDK 类型 ==========
@@ -151,201 +174,187 @@ export const listRedemptions = async (evt: H3Event) => {
   return { code: 200, data: ret, message: 'ok' };
 };
 
-// ========== 公共端：CDK 兑换 ==========
-type PlayerInfo = { openid: string; platform: number | string };
+// ========== 公共端：网页 CDK 兑换（OP 游戏内邮件发放，与游戏内兑换共用领取台账） ==========
 
-async function getPlayerInfo(server: string, playerId: string): Promise<PlayerInfo | null> {
-  // 1) 按 id（字符串）查
-  const rowsById = await gameDbSql({
-    query: `SELECT openid, platform FROM player WHERE id = ? LIMIT 1`,
-    values: [playerId],
-    database: server,
-  }) as any[];
-  if (rowsById.length > 0) return { openid: rowsById[0].openid, platform: rowsById[0].platform };
-
-  // 2) 退化到 puid 查
-  const rowsByName = await gameDbSql({
-    query: `SELECT openid, platform FROM player WHERE name = ? LIMIT 1`,
-    values: [playerId],
-    database: server,
-  }) as any[];
-  if (rowsByName.length > 0) return { openid: rowsByName[0].openid, platform: rowsByName[0].platform };
-
-  // 尝试按 openid 直查
-  const rowsByOpen = await gameDbSql({
-    query: `SELECT openid, platform FROM player WHERE openid = ? LIMIT 1`,
-    values: [playerId],
-    database: server,
-  }) as any[];
-  if (rowsByOpen.length > 0) return { openid: rowsByOpen[0].openid, platform: rowsByOpen[0].platform };
-
-  return null;
+function mergeOpCdkItems(rawItems: unknown): GmMailItem[] {
+  const normalized = normalizeOpCdkItems(rawItems);
+  const merged = new Map<number, number>();
+  for (const item of normalized) {
+    merged.set(item.i, (merged.get(item.i) || 0) + item.a);
+  }
+  return Array.from(merged.entries()).map(([i, a]) => ({ i, a }));
 }
 
 export const redeem = async (evt: H3Event) => {
   const body = await readBody(evt);
-  const { server, playerId, code } = body || {};
-  if (!server || !playerId || !code) {
-    throw createError({ status: 400, message: '缺少参数：server/playerId/code' });
+  const rawServer = String(body?.server ?? '').trim();
+  const rawPlayerId = String(body?.playerId ?? '').trim();
+  const code = String(body?.code ?? '').trim();
+
+  if (!rawServer || !rawPlayerId || !code) {
+    return { code: 400, message: '请填写完整的区服、角色ID和CDK码' };
   }
-  const serverCfg = await getServerConfigByInput(String(server));
+  if (code.length > 64) {
+    return { code: 400, message: 'CDK码格式无效' };
+  }
 
-  // 特殊类型 data：每日验证码为当日 YYYYMMDD（东8区）
-  {
-    const now = getChinaTime();
-    const todayCode = `${now.getUTCFullYear()}${String(now.getUTCMonth() + 1).padStart(2, '0')}${String(now.getUTCDate()).padStart(2, '0')}`;
-    if (String(code) === todayCode) {
-      const cdkType = await CDKModel.getLatestTypeByType('data');
-      if (!cdkType) {
-        return { code: 400, message: '未配置 data 类型' };
-      }
+  let wuid: string;
+  try {
+    wuid = normalizeWuid(rawPlayerId);
+  } catch {
+    return { code: 400, message: '请输入有效的角色ID（游戏内纯数字 WUID）' };
+  }
 
-      const typeId = (cdkType as any).id as number;
+  const serverRes = await getServerConfigByInput(rawServer);
+  if ('error' in serverRes) {
+    return { code: 400, message: serverRes.error };
+  }
+  const serverCfg = serverRes.cfg;
 
-      // ===== 【防并发】Redis 分布式锁 =====
-      // lockKey = playerId + 实际提交的 code（今日日期码）
-      const lockKey = `cdk:lock:${playerId}:code:${todayCode}`;
-      const lockValue = await acquireCdkLock(lockKey);
-      if (lockValue === null) {
-        console.warn(`[CDK][redeem][data] 并发拦截 playerId=${playerId} todayCode=${todayCode}`);
-        return { code: 400, message: '今日已领取，无法重复领取' };
-      }
+  let worldId: number;
+  let gmClient: GmInterClient;
+  try {
+    worldId = resolveOpWorldId(serverCfg, rawServer);
+    gmClient = createOpGmInterClient(serverCfg);
+  } catch (e: any) {
+    console.error('[CDK][redeem] OP Inter 配置无效:', e);
+    return { code: 503, message: '邮件发放服务暂未就绪，请联系管理员' };
+  }
 
-      try {
-        // 锁内二次 DB 检查（幂等）
-        const alreadyToday = await CDKModel.hasRedeemedByTypeAndCode(playerId, typeId, String(todayCode));
-        if (alreadyToday) {
-          return { code: 400, message: '今日已领取，无法重复领取' };
-        }
+  const serverTag = `world_${worldId}`;
 
-        // 查询玩家信息
-        const player = await getPlayerInfo(serverCfg.bname, playerId);
-        if (!player) {
-          return { code: 404, message: '未找到玩家信息' };
-        }
-        const platform = player.platform;
+  // 1) 识别 CDK 类型（每日日期码 data 或实体码 universal / unique）
+  const now = getChinaTime();
+  const todayCode = `${now.getUTCFullYear()}${String(now.getUTCMonth() + 1).padStart(2, '0')}${String(now.getUTCDate()).padStart(2, '0')}`;
+  let isDailyData = false;
+  let cdkType: CDKModel.CDKType | null = null;
+  let codeRow: CDKModel.CDKCode | null = null;
 
-        // 发放物资
-        const idipClient = await createIdipClientForServer(String(server));
-        const partition = String(serverCfg.server_id ?? serverCfg.bname).replace('game_', '');
-        let platId: 1 | 2 = 1;
-        if (typeof platform === 'string') {
-          platId = platform.toLowerCase() === 'ios' ? 2 : 1;
-        } else {
-          platId = Number(platform) === 2 ? 2 : 1;
-        }
-        try {
-          await idipClient.sendItems({
-            partition,
-            platId,
-            openId: player.openid,
-            roleId: playerId,
-            title: cdkType.title,
-            content: cdkType.content,
-            items: cdkType.items,
-          });
-        } catch (e: any) {
-          console.error(`[CDK][redeem][data] 发放失败`, { server, playerId, code: String(code) }, e);
-          throw createError({ status: 500, message: '发放失败: ' + (e?.message || 'GM接口错误') });
-        }
-
-        // 记录领取（不涉及唯一码占用）
-        await CDKModel.insertRedemption({
-          player_id: playerId,
-          server: serverCfg.bname,
-          code: String(code),
-          cdk_type_id: typeId,
-          open_id: player.openid,
-          platform,
-        });
-
-        return { code: 200, message: '领取成功，奖励已通过游戏内邮件发放' };
-      } finally {
-        await releaseCdkLock(lockKey, lockValue);
-      }
+  if (code === todayCode) {
+    cdkType = await CDKModel.getLatestTypeByType('data');
+    if (cdkType && cdkType.id) {
+      isDailyData = true;
     }
   }
 
-  // 1) 校验码是否存在
-  const codeRow = await CDKModel.getCode(code);
-  if (!codeRow) {
-    return { code: 400, message: 'CDK不存在或无效' };
+  if (!isDailyData) {
+    codeRow = await CDKModel.getCode(code);
+    if (!codeRow) {
+      return { code: 400, message: 'CDK不存在或无效' };
+    }
+    cdkType = await CDKModel.getTypeById(codeRow.cdk_type_id);
+    if (!cdkType || !cdkType.id) {
+      return { code: 400, message: 'CDK类型不存在' };
+    }
   }
 
-  // 2) 读取类型
-  const cdkType = await CDKModel.getTypeById(codeRow.cdk_type_id);
-  if (!cdkType) {
-    return { code: 400, message: 'CDK类型不存在' };
+  const typeId = Number(cdkType!.id);
+  const isUnique = !isDailyData && cdkType!.type === 'unique';
+  const items = mergeOpCdkItems(cdkType!.items);
+  if (items.length === 0) {
+    return { code: 400, message: '该兑换码未配置有效奖励物品' };
   }
 
-  // ===== 【防并发】Redis 分布式锁 =====
-  // lockKey = playerId + 实际提交的 CDK 码
-  // 同一玩家并发提交同一个 code 只有第一个请求能进入发奖流程
-  const lockKey = `cdk:lock:${playerId}:code:${code}`;
+  // 2) 预检唯一码状态（避免无谓查询游戏服）
+  if (isUnique && codeRow?.is_used) {
+    return { code: 400, message: '该CDK已被使用' };
+  }
+
+  // 3) 通过 OP Inter 校验目标区服下角色真实存在
+  let playerName = '';
+  try {
+    const player = await gmClient.getPlayer(worldId, wuid);
+    if (!player) {
+      return { code: 404, message: '该区服未找到此角色ID，请核对所选服务器和角色ID' };
+    }
+    playerName = player.name || '';
+  } catch (e: any) {
+    console.error('[CDK][redeem] 查询 OP 角色失败:', { worldId, wuid, error: e?.message });
+    return { code: 502, message: '查询角色信息失败：' + (e?.message || '游戏服暂不可达') };
+  }
+
+  // 4) 获取与游戏内兑换共用同一命名空间的 Redis 分布式锁，防止跨端/并发重领
+  const lockKey = isDailyData
+    ? `cdk:lock:op:${wuid}:code:${todayCode}`
+    : isUnique
+      ? `cdk:lock:op:unique:${code}`
+      : `cdk:lock:op:${wuid}:type:${typeId}`;
   const lockValue = await acquireCdkLock(lockKey);
   if (lockValue === null) {
-    console.warn(`[CDK][redeem] 并发拦截 playerId=${playerId} code=${code}`);
+    console.warn(`[CDK][redeem] 并发拦截 worldId=${worldId} wuid=${wuid} code=${code}`);
     return { code: 400, message: '请勿重复提交，稍后再试' };
   }
 
   try {
-    // 3) 锁内幂等校验：同一类型每个角色只能领一次
-    const already = await CDKModel.hasRedeemed(playerId, codeRow.cdk_type_id);
-    if (already) {
-      return { code: 400, message: '该类型已领取，无法重复领取' };
-    }
-
-    // 4) 对于唯一码，校验是否已使用
-    if (cdkType.type === 'unique' && codeRow.is_used) {
-      return { code: 400, message: '该CDK已被使用' };
-    }
-
-    // 5) 查询玩家 openid/platform
-    const player = await getPlayerInfo(serverCfg.bname, playerId);
-    if (!player) {
-      return { code: 404, message: '未找到玩家信息' };
-    }
-
-    const platform = player.platform;
-
-    // 6) 调用 GM 发放物资
-    try {
-      const idipClient = await createIdipClientForServer(String(server));
-      const partition = String(serverCfg.server_id ?? serverCfg.bname).replace('game_', '');
-      let platId: 1 | 2 = 1;
-      if (typeof platform === 'string') {
-        platId = platform.toLowerCase() === 'ios' ? 2 : 1;
-      } else {
-        platId = Number(platform) === 2 ? 2 : 1;
+    // 5) 锁内幂等校验（与游戏内兑换共享 CDKRedemptions 记录）
+    if (isDailyData) {
+      const alreadyToday = await CDKModel.hasRedeemedByTypeAndCode(wuid, typeId, todayCode);
+      if (alreadyToday) {
+        return { code: 400, message: '今日已领取，无法重复领取' };
       }
-      await idipClient.sendItems({
-        partition,
-        platId,
-        openId: player.openid,
-        roleId: playerId,
-        title: cdkType.title,
-        content: cdkType.content,
-        items: cdkType.items,
+    } else {
+      const already = await CDKModel.hasRedeemed(wuid, typeId);
+      if (already) {
+        return { code: 400, message: '该类型礼包码已领取，无法重复领取' };
+      }
+    }
+
+    // 6) 先原子占位（unique 标记已使用 + 写入 CDKRedemptions），确认发件失败时再精准回滚
+    if (isUnique) {
+      const upd = await CDKModel.markCodeUsed(code, wuid);
+      if (!upd || upd.affectedRows !== 1) {
+        return { code: 400, message: '该CDK已被使用' };
+      }
+    }
+
+    let redemptionId: number;
+    try {
+      const ins = await CDKModel.insertRedemption({
+        player_id: wuid,
+        server: serverTag,
+        code: isDailyData ? todayCode : code,
+        cdk_type_id: typeId,
+        open_id: undefined,
+        platform: 'op',
       });
+      redemptionId = Number(ins.insertId);
     } catch (e: any) {
-      throw createError({ status: 500, message: '发放失败: ' + (e?.message || 'GM接口错误') });
+      if (isUnique) {
+        await CDKModel.unmarkCodeUsed(code, wuid).catch(() => {});
+      }
+      if (e?.code === 'ER_DUP_ENTRY') {
+        return { code: 400, message: isDailyData ? '今日已领取，无法重复领取' : '该类型礼包码已领取，无法重复领取' };
+      }
+      throw e;
     }
 
-    // 7) 记录 & 标记
-    await CDKModel.insertRedemption({
-      player_id: playerId,
-      server: serverCfg.bname,
-      code,
-      cdk_type_id: codeRow.cdk_type_id,
-      open_id: player.openid,
-      platform: platform,
-    });
+    // 7) 通过 OP Inter 发送游戏内邮件（含附件）
+    const mailTitle = String(cdkType!.title || 'CDK 礼包奖励').trim().slice(0, 200);
+    const mailContent = String(cdkType!.content || '您的 CDK 兑换奖励已通过邮件发放，请查收！').trim().slice(0, 5000);
+    const mailResults = await gmClient.sendMail(worldId, [wuid], mailTitle, mailContent, items);
+    const mailRes = mailResults[0];
 
-    if (cdkType.type === 'unique') {
-      await CDKModel.markCodeUsed(code, playerId);
+    if (mailRes?.status === 'confirmed' && mailRes.success) {
+      const roleHint = playerName ? `角色「${playerName}」` : `角色 ${wuid}`;
+      return { code: 200, message: `领取成功，奖励已通过游戏内邮件发放至${roleHint}，请登录游戏查收` };
     }
 
-    return { code: 200, message: '领取成功，奖励已通过游戏内邮件发放' };
+    if (mailRes?.status === 'failed') {
+      // 游戏服明确拒绝，未发出邮件 → 安全回滚占位与唯一码
+      await CDKModel.deleteRedemptionById(redemptionId, wuid, isDailyData ? todayCode : code).catch((err) => {
+        console.error('[CDK][redeem] 回滚领取记录失败:', { redemptionId, wuid, code, err });
+      });
+      if (isUnique) {
+        await CDKModel.unmarkCodeUsed(code, wuid).catch((err) => {
+          console.error('[CDK][redeem] 回滚唯一码失败:', { wuid, code, err });
+        });
+      }
+      return { code: 500, message: '邮件发放失败：' + (mailRes.message || '游戏服拒绝该邮件') };
+    }
+
+    // status === 'unknown'（超时/网络异常，邮件可能已落库）：不回滚以防重发双倍奖励
+    console.error('[CDK][redeem] 邮件发送结果未确认，保留领取记录防重发:', { worldId, wuid, code, redemptionId });
+    return { code: 500, message: MAIL_RESULT_UNKNOWN };
   } finally {
     await releaseCdkLock(lockKey, lockValue);
   }

@@ -78,12 +78,17 @@ const loadingServers = ref(false);
 const serverOptions = computed(() => servers.value);
 
 async function submit() {
-  if (!form.value.server || !form.value.playerId || !form.value.code) {
+  const payload = {
+    server: String(form.value.server || '').trim(),
+    playerId: String(form.value.playerId || '').trim(),
+    code: String(form.value.code || '').trim(),
+  };
+  if (!payload.server || !payload.playerId || !payload.code) {
     message.value = '请填写完整信息'; ok.value = false; return;
   }
   loading.value = true; message.value = ''; ok.value = false;
   try {
-    const res = await $fetch('/api/client/cdk/redeem', { method: 'POST', body: form.value });
+    const res = await $fetch('/api/client/cdk/redeem', { method: 'POST', body: payload });
     if ((res as any).code === 200) { ok.value = true; message.value = (res as any).message || '领取成功'; }
     else { ok.value = false; message.value = (res as any).message || '领取失败'; }
   } catch (e: any) {

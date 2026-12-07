@@ -1253,7 +1253,7 @@ router.get('/client/servers', withLogging(async () => {
   const active = await listActive();
   const data = active
     .map(s => ({ name: s.name, bname: s.bname, server_id: s.server_id ?? null }))
-    .filter(s => s.name && s.bname);
+    .filter(s => s.name && (s.server_id != null || s.bname));
   return { success: true, data };
 }, '客户端获取服务器列表'));
 
@@ -1415,7 +1415,7 @@ router.get('/client/cdk/servers', withLogging(async () => {
   const active = await listCdkRedeemable();
   const data = active
     .map(s => ({ name: s.name, bname: s.bname, server_id: s.server_id ?? null }))
-    .filter(s => s.name && s.bname);
+    .filter(s => s.name && (s.server_id != null || s.bname));
   return { success: true, data };
 }, 'CDK获取服务器列表'));
 
