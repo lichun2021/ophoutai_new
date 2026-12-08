@@ -148,7 +148,7 @@ const loadBenefitsReminder = async () => {
     const hasCard = cardRes.code === 200 && cardRes.data.cards.length > 0;
     const cardUnclaimed = hasCard && !cardRes.data.todayClaimed;
     const hints = [];
-    if (cardUnclaimed) hints.push('月卡今日未领取');
+    if (cardUnclaimed) hints.push('今日领币权益未领取');
     if (hints.length > 0) {
       benefitsReminder.value = { show: true, text: hints.join(' · ') };
     }

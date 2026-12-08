@@ -1,13 +1,22 @@
 import { defineEventHandler, getRequestURL, getCookie, setResponseStatus, sendRedirect, createError, getHeader } from 'h3';
-import { verifyAdminSession } from '../utils/auth';
+import { requireActiveAdminSession } from '../utils/adminSession';
+import { requireAdminClientIp } from '../utils/adminAccessIp';
 
-// 服务端中间件：拦截受保护的页面路由（不拦 /sdkapi/** 与公开页）
-// 仅针对页面请求（SSR/直访）；API与 /sdkapi/** 保持现有逻辑
+// 管理页面和管理 API 使用同一条来源限制，包括签发会话之前的登录和 2FA。
 export default defineEventHandler(async (event) => {
   const url = getRequestURL(event);
-  const rawPath = url.pathname || '/';
-  // 统一去掉结尾斜杠，避免 /game-list/ 绕过精确匹配
-  const path = (rawPath.replace(/\/+$/, '') || '/');
+  let path: string;
+  try {
+    path = decodeURIComponent(url.pathname).replace(/[/\\]+/g, '/').replace(/\/$/, '').toLowerCase() || '/';
+  } catch {
+    throw createError({ statusCode: 400, statusMessage: 'Invalid path' });
+  }
+  const isAdminArea = path.startsWith('/admin') || path.startsWith('/data') ||
+    path.startsWith('/pages/admin') || ['/home', '/game-list', '/channel-list', '/promoter-info'].includes(path);
+  const isAdminApi = /^\/api\/(admin|gm)(\/|$)/.test(path) || path === '/api/user/ban';
+  if (isAdminArea || isAdminApi || path === '/sdkapi/user/ban') {
+    event.context.adminClientIp = requireAdminClientIp(event);
+  }
   const host = String(getHeader(event, 'host') || '').toLowerCase();
 
   // 域名级别拦截：cashier 域名不允许访问后台登录与GM接口
@@ -55,31 +64,15 @@ export default defineEventHandler(async (event) => {
     if (apiPublicAllow) return;
 
     // 路由前缀要求角色
-    if (path.startsWith('/api/admin/') || path.startsWith('/api/gm/')) {
+    if (isAdminApi) {
       // 管理端与 GM 接口：必须有有效的管理员签名会话，并与 Authorization 一致
-      const sid = getCookie(event, 'admin_sid');
-      const v = verifyAdminSession(sid);
+      const adminId = await requireActiveAdminSession(event);
       const authz = getHeader(event, 'authorization');
-      const authId = authz ? parseInt(String(authz)) : NaN;
-      if (!v.ok) {
+      if (authz && authz !== String(adminId)) {
         throw createError({ statusCode: 401, statusMessage: 'Unauthorized' });
       }
-      // 如提供了 header，且与 cookie 解出的 id 不一致，则拒绝
-      if (!isNaN(authId) && authId !== v.adminId) {
-        throw createError({ statusCode: 401, statusMessage: 'Unauthorized' });
-      }
-      // 将管理员ID写入上下文，便于控制器读取
-      try {
-        // @ts-ignore
-        event.context.adminId = v.adminId;
-      } catch {}
-      // 若缺少 authorization 头，自动注入，兼容依赖该头的控制器
-      if (!authz) {
-        try {
-          // @ts-ignore Node 原始 headers 可写入（用于向下游兼容）
-          event.node.req.headers['authorization'] = String(v.adminId);
-        } catch {}
-      }
+      event.context.adminId = adminId;
+      event.node.req.headers.authorization = String(adminId);
       // 仅管理员可访问
       if (isUser === 'true') {
         throw createError({ statusCode: 403, statusMessage: 'Forbidden' });
@@ -115,17 +108,7 @@ export default defineEventHandler(async (event) => {
   ]);
   if (publicPages.has(path)) return;
 
-  // 3) 仅对页面路由做保护：/admin/**、/data/**、/pages 下的后台页面等
-  const isAdminArea = (
-    path.startsWith('/admin') ||
-    path.startsWith('/data') ||
-    path === '/home' ||
-    path === '/game-list' ||
-    path === '/channel-list' ||
-    path.startsWith('/pages/admin')
-  );
-  const needAuth = isAdminArea;
-  if (!needAuth) return;
+  if (!isAdminArea) return;
 
   // 4) 简单会话检查：读取前端已有的 localStorage 无法在服务端使用，这里从 Cookie 读取占位会话
   //    后续可改为登录成功后设置 HttpOnly Cookie: auth_logged_in=true; Path=/; Secure; SameSite=Lax
@@ -136,6 +119,13 @@ export default defineEventHandler(async (event) => {
     // SSR 环境用 302 跳转
     setResponseStatus(event, 302);
     return sendRedirect(event, target);
+  }
+
+  try {
+    event.context.adminId = await requireActiveAdminSession(event);
+  } catch (error: any) {
+    if (error?.statusCode !== 401 && error?.statusCode !== 403) throw error;
+    return sendRedirect(event, '/admin/login', 302);
   }
 
   // 普通用户禁止访问 /admin/**

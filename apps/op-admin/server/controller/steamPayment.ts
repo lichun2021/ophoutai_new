@@ -153,6 +153,7 @@ async function notifyGameServerForSteam(orderDetail: any, orderId: string) {
         console.log('[Steam Pay] API到账请求2:', rechargeUrl);
 
         const res = await fetch(rechargeUrl, {
+            redirect: 'error',
             method: 'GET',
             signal: AbortSignal.timeout(10000)
         });

@@ -1,3 +1,6 @@
+import { GameServerTargetError } from '../utils/gameServerTargets';
+import { activatePaidCard } from '@quantum/shared/server/utils/cardEntitlements';
+import { getCardProduct } from '@quantum/shared/server/utils/cardProduct';
 import * as PaymentModel from '../model/payment';
 import * as ExternalGiftPackageModel from '../model/externalGiftPackage';
 import { H3Event, setResponseStatus, getQuery } from 'h3';
@@ -7,11 +10,154 @@ import { PaymentSetting } from '../model/paymentSettings';
 import * as paymentsetting from '../model/paymentSettings';
 import * as AdminModel from '../model/admin';
 import * as UserModel from '../model/user';
-import { sql } from '../db';
+import { pool, sql } from '../db';
 import { updateTransactionHasPay, getRedisCluster } from '../utils/redis-cluster';
 import { getSystemConfig, getThirdPartyPaymentConfig, getSystemParam } from '../utils/systemConfig';
 import { getByWorldId } from '../model/gameServers';
 import * as GameCharactersModel from '../model/gameCharacters';
+import { gatewayMinorUnitsToYuan, giftPaymentMatches, getGiftPaymentAmountMinor, toPaymentMinorUnits } from '@quantum/shared/server/utils/giftPaymentAmount';
+import { findPaymentNotificationOrder } from '@quantum/shared/server/utils/giftPaymentProxy';
+
+function normalizePaymentNotification(rawBody: Record<string, any>) {
+    const body = { ...rawBody };
+    if (body.state !== undefined && body.outTradeNo !== undefined) {
+        body.trade_status = Number(body.state) === 1 ? 'TRADE_SUCCESS' : 'TRADE_FAILED';
+        body.trade_no = body.extParam || body.outTradeNo;
+        body.out_trade_no = body.tradeNo;
+        body.money = gatewayMinorUnitsToYuan(body.amount);
+    }
+    return body;
+}
+
+function validateGiftNotificationIdentifiers(order: Payment, rawBody: Record<string, any>) {
+    const merchantIds = ['extParam', 'outTradeNo', 'out_trade_no']
+        .map(key => rawBody[key]).filter(value => value !== undefined && value !== null && value !== '').map(String);
+    const tradeIds = ['tradeNo', 'trade_no']
+        .map(key => rawBody[key]).filter(value => value !== undefined && value !== null && value !== '').map(String);
+    const storedTradeNo = String(order.mch_order_id || '');
+    const knownTradeNo = storedTradeNo && storedTradeNo !== order.transaction_id;
+    if (merchantIds.some(id => id !== order.transaction_id)
+        || (knownTradeNo && tradeIds.some(id => id !== storedTradeNo))
+        || tradeIds.some(id => id !== tradeIds[0])
+        || (!merchantIds.length && !(knownTradeNo && tradeIds.length))) {
+        throw new Error('支付通知订单号与礼包订单不一致，需人工核对');
+    }
+}
+
+function parseGiftPaymentMetadata(serverUrl: string, fallbackServerId: unknown = 1) {
+    const meta = JSON.parse(decodeURIComponent(serverUrl.slice('gift://'.length)));
+    if (!meta || typeof meta !== 'object' || Array.isArray(meta)) {
+        throw new Error('礼包订单参数无效');
+    }
+    const rawPackageId = meta.pid ?? meta.package_id ?? meta.packageId;
+    const packageId = Number(rawPackageId);
+    const rawCharacterUuid = meta.cid ?? meta.character_uuid ?? meta.characterUuid;
+    const rawServerId = meta.sid ?? meta.server_id ?? meta.serverId ?? fallbackServerId;
+    const serverId = Number(rawServerId);
+    const quantityKey = ['quantity', 'qty', 'q'].find(key => Object.prototype.hasOwnProperty.call(meta, key));
+    const rawQuantity = quantityKey ? meta[quantityKey] : 1;
+    const quantity = Number(rawQuantity);
+    if (!['string', 'number'].includes(typeof rawPackageId) || !Number.isSafeInteger(packageId) || packageId <= 0
+        || !['string', 'number'].includes(typeof rawCharacterUuid) || !String(rawCharacterUuid).trim()
+        || !['string', 'number'].includes(typeof rawServerId) || !Number.isSafeInteger(serverId) || serverId <= 0
+        || !['string', 'number'].includes(typeof rawQuantity) || !Number.isSafeInteger(quantity) || quantity !== 1
+        || (typeof rawQuantity === 'string' && !/^\d+$/.test(rawQuantity))) {
+        throw new Error('礼包订单参数或购买数量无效');
+    }
+    return { packageId, characterUuid: String(rawCharacterUuid), quantity: 1, serverId: String(serverId) };
+}
+
+async function validateCashGiftPayment(order: Payment, paidAmount: unknown) {
+    const metadata = parseGiftPaymentMetadata(String(order.server_url || ''), order.world_id || 1);
+    const giftPackage = await ExternalGiftPackageModel.getGiftPackageById(metadata.packageId);
+    if (!giftPackage || !giftPaymentMatches(giftPackage.price_real_money, metadata.quantity, order.amount, paidAmount)) {
+        throw new Error('礼包实付金额、订单金额与当前配置价格不一致');
+    }
+    return { ...metadata, giftPackage };
+}
+
+function giftOrderQueryResponse(order: Payment) {
+    const paid = order.payment_status === 3;
+    const delivered = paid && order.msg === '礼包发放成功' && !!order.notify_at;
+    const processing = paid && order.msg === 'GIFT_PROCESSING';
+    return {
+        code: paid ? 200 : 409,
+        msg: delivered ? '订单已支付，礼包已发放' : processing ? '订单已支付，礼包处理中' : '礼包订单需人工核对',
+        data: {
+            status: paid ? 1 : 0,
+            transaction_id: order.transaction_id,
+            local_status: order.payment_status,
+            processed: delivered,
+            delivery_status: delivered ? 'delivered' : processing ? 'processing' : 'review',
+        },
+    };
+}
+
+
+async function activateVerifiedCard(order: Payment, paidAmount: unknown) {
+    const result = await activatePaidCard(pool, { transactionId: String(order.transaction_id || ''), paidAmount });
+    if (!result.replayed) {
+        try {
+            if (await getSystemParam('payment_routing_enabled', 'false') === 'true') {
+                const { getOrderRuleMapping, incrementRedisUsedQuota } = await import('../model/paymentRouting');
+                const ruleId = await getOrderRuleMapping(String(order.transaction_id || ''));
+                if (ruleId) await incrementRedisUsedQuota(ruleId, getCardProduct(order.product_name)!.price);
+            }
+        } catch (error) {
+            console.error('卡支付路由额度累加失败:', error);
+        }
+    }
+    return result;
+}
+
+function validateCardNotificationIdentifiers(order: Payment, rawBody: Record<string, any>) {
+    const ids = (keys: string[]) => keys.map(key => rawBody[key])
+        .filter(value => value !== undefined && value !== null && value !== '').map(String);
+    const merchantIds = ids(['outTradeNo', 'out_trade_no']);
+    const tradeIds = ids(['tradeNo', 'trade_no']);
+    const attachments = ids(['extParam', 'param']);
+    const storedTradeNo = String(order.mch_order_id || '');
+    const tradeMatches = storedTradeNo !== order.transaction_id && tradeIds.includes(storedTradeNo);
+    if (merchantIds.some(id => id !== merchantIds[0]) || tradeIds.some(id => id !== tradeIds[0])
+        || attachments.some(id => id !== order.transaction_id)
+        || (storedTradeNo !== order.transaction_id && tradeIds.some(id => id !== storedTradeNo))
+        || (!merchantIds.includes(String(order.transaction_id)) && !tradeMatches)
+        || (merchantIds.some(id => id !== order.transaction_id) && !tradeMatches)) {
+        throw new Error('支付通知卡订单号不匹配，需人工核对');
+    }
+}
+
+
+function cardPaymentResponse(order: Payment, review: boolean) {
+    return {
+        code: review ? 409 : 200,
+        msg: review ? '订单已支付，重复权益需人工对账' : '订单已支付，卡权益已处理',
+        data: { status: 1, transaction_id: order.transaction_id, processed: !review, needs_review: review },
+    };
+}
+
+async function queryVerifiedCardPayment(order: Payment) {
+    if (order.payment_status === 3 && String(order.msg || '').startsWith('CARD_')) {
+        return cardPaymentResponse(order, String(order.msg).startsWith('CARD_REVIEW_'));
+    }
+    if (!order.payment_id) throw new Error('卡订单缺少实际支付渠道，需人工对账');
+    const { getProviderByChannelId } = await import('../utils/paymentGateways');
+    const { provider, credentials } = getProviderByChannelId(String(order.payment_id));
+    if (!provider.query) return { code: 409, msg: '支付渠道不支持核实卡订单实付，需人工对账' };
+    const result = await provider.query({ out_trade_no: order.transaction_id, trade_no: order.mch_order_id }, credentials);
+    if (result.code !== 0 || result.status !== 1) {
+        return { code: result.code || 200, msg: result.msg || '尚未确认支付', data: { status: result.status || 0, processed: false } };
+    }
+    const storedTradeNo = String(order.mch_order_id || '');
+    const transactionMatches = result.out_trade_no === order.transaction_id;
+    const storedTradeMatches = storedTradeNo !== order.transaction_id && result.trade_no === storedTradeNo;
+    if ((!transactionMatches && !storedTradeMatches)
+        || (transactionMatches && storedTradeNo !== order.transaction_id && result.trade_no && result.trade_no !== storedTradeNo)) {
+        throw new Error('支付渠道返回的卡订单号不匹配，需人工对账');
+    }
+    const activation = await activateVerifiedCard(order, result.money);
+    return cardPaymentResponse(order, activation.review);
+}
 
 /**
  * 处理IP地址，将IPv6格式转换为IPv4格式
@@ -243,12 +389,18 @@ export const paymentNewReps = async (evt: H3Event) => {
 
     try {
         const body = await readBody(evt);
+        if (String(body.server_url || '').startsWith('gift://')) {
+            throw createError({ statusCode: 400, message: '礼包订单请使用礼包支付入口' });
+        }
 
         // 检查是否有 transactionId 并且记录是否存在
         if (body.transactionId) {
             const existingRecord = await PaymentModel.detailByTransId(body.transactionId);
 
             if (existingRecord) {
+                if (String(existingRecord.server_url || '').startsWith('gift://')) {
+                    throw createError({ statusCode: 400, message: '礼包订单不可通过充值链接接口修改' });
+                }
 
                 // 获取用户的渠道信息用于更新
                 let updateUserChannelCode = '';
@@ -445,12 +597,14 @@ async function notifyGameServer(
                     } catch { }
                 }
             } catch (e) {
+                if (e instanceof GameServerTargetError) throw e;
                 console.warn('按 worldId 查询 GameServers 失败，退回默认:', e);
             }
         }
         const targetGameServerUrl = preferredBaseUrl || gameServerUrl || systemConfig.notify_game_url || 'http://160.202.240.19:8888/update_pay_status';
 
         const response = await fetch(targetGameServerUrl, {
+            redirect: preferredBaseUrl ? 'error' : 'follow',
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(requestData),
@@ -735,7 +889,7 @@ async function deductPlatformCoinsForPayment(
             const isGiftOrder = orderDetail && String(orderDetail.server_url || '').startsWith('gift://');
             // 处理礼包订单
             if (orderDetail && isGiftOrder) {
-                giftHandled = await processGiftOrder(orderDetail as Payment, `ptb_deduct_${transactionId}`);
+                giftHandled = await processGiftOrder(orderDetail as Payment, `ptb_deduct_${transactionId}`, { kind: 'platform-coins' });
                 if (giftHandled) {
                     // 礼包发放成功，更新订单为成功状态
                     await PaymentModel.updateByTransactionId(transactionId, {
@@ -795,7 +949,7 @@ async function deductPlatformCoinsForPayment(
                             let finalGoodsId = config.andid;
                             try {
                                 
-                                const character = await GameCharactersModel.findByUuid(playerRoleId);
+                                const character = await GameCharactersModel.findByUuid(playerRoleId, Number(orderDetail.world_id));
                                 if (character && character.ext) {
                                     let extObj: any = {};
                                     try {
@@ -825,6 +979,7 @@ async function deductPlatformCoinsForPayment(
                                 const rechargeUrl = `${webhost}/script/gmRecharge?playerId=${playerId}&rechargeType=${config.rechargeType}&goodsId=${finalGoodsId}&billno=${orderDetail.mch_order_id}`;
 
                                 const response = await fetch(rechargeUrl, {
+                                    redirect: 'error',
                                     method: 'GET',
                                     signal: AbortSignal.timeout(10000)
                                 });
@@ -1571,6 +1726,13 @@ export const doPayment = async (evt: H3Event) => {
         let resolvedPrice = price;                // 真实用于入库/下单的金额，礼包订单会被覆盖
         const serverUrl = params.server_url ? String(params.server_url) : '';      // 游戏服务器URL → server_url
         const isGiftOrder = serverUrl.startsWith('gift://');
+        const cardProduct = isGiftOrder ? null : getCardProduct(productName);
+        if (cardProduct) {
+            if (params.cashier_payment !== 'true' || !['wx', 'zfb'].includes(paymentMethod)) {
+                return { code: -1, msg: '请在权益中心购买此卡', data: null };
+            }
+            resolvedPrice = cardProduct.price.toFixed(2);
+        }
 
         const dailyLimitedProducts = new Set([
             'com.tencent.tmgp.hjol.gift_100',
@@ -1639,7 +1801,7 @@ export const doPayment = async (evt: H3Event) => {
 
         // 特殊处理：对于客服支付(kf)，金额可以为空或null
         // 礼包订单金额可由礼包配置计算，因此这里仅对非礼包订单做基础校验
-        if (!isGiftOrder && paymentMethod !== 'kf' && (!price || isNaN(parseFloat(price)))) {
+        if (!isGiftOrder && paymentMethod !== 'kf' && (!resolvedPrice || isNaN(parseFloat(resolvedPrice)))) {
             setResponseStatus(evt, 200);
             return {
                 code: -1,
@@ -1660,7 +1822,7 @@ export const doPayment = async (evt: H3Event) => {
                 );
 
                 if (currentSetting) {
-                    const amount = parseFloat(price);
+                    const amount = parseFloat(resolvedPrice);
                     const minPrice = currentSetting.MinPrice || 0;
                     const maxPrice = currentSetting.MaxPrice || 999999;
 
@@ -1753,6 +1915,16 @@ export const doPayment = async (evt: H3Event) => {
         const userGameCode = userData.game_code || '';
         const userChannelCode = userData.channel_code || '';
 
+        if (cardProduct) {
+            const active = await sql({
+                query: `SELECT id FROM MonthlyCards WHERE user_id = ? AND card_type = ? AND is_active = 1
+                        AND (expire_date IS NULL OR expire_date >= DATE(UTC_TIMESTAMP() + INTERVAL 8 HOUR))
+                        LIMIT 1`,
+                values: [userId, cardProduct.cardType]
+            }) as { id: number }[];
+            if (active.length) return { code: -11, msg: '该卡已开通，请勿重复付款', data: null };
+        }
+
         // ⏳ 每日限购：指定礼包每日仅可购买一次
         if (dailyLimitedProducts.has(productDesc)) {
             const limitRows = await sql({
@@ -1805,25 +1977,10 @@ export const doPayment = async (evt: H3Event) => {
         // ========== 礼包订单：提前检查限购 ==========
         if (isGiftOrder) {
             try {
-                const encoded = serverUrl.slice('gift://'.length);
-                const decoded = decodeURIComponent(encoded);
-                const meta = JSON.parse(decoded || '{}');
-
-                const packageId = Number(meta.pid || meta.package_id || meta.packageId);
-                const characterUuid = String(meta.cid || meta.character_uuid || meta.characterUuid || '');
-                // 🔒 安全限制：强制购买数量为1，防止刷单
-                const quantity = 1;
-                const serverIdFromMeta = String(meta.sid || meta.server_id || meta.serverId || serverId || 1);
-
-
-                if (!packageId || !characterUuid) {
-                    console.error('[doPayment] 礼包订单参数缺失:', meta);
-                    setResponseStatus(evt, 200);
-                    return {
-                        code: -11,
-                        msg: '礼包订单参数缺失',
-                        data: null
-                    };
+                const { packageId, characterUuid, quantity, serverId: serverIdFromMeta } = parseGiftPaymentMetadata(serverUrl, serverId || 1);
+                if ((serverId && Number(serverId) !== Number(serverIdFromMeta))
+                    || (params.role_id && String(params.role_id) !== characterUuid)) {
+                    throw new Error('礼包角色或收货区服不一致');
                 }
 
                 const giftPackage = await ExternalGiftPackageModel.getGiftPackageById(packageId);
@@ -1853,6 +2010,11 @@ export const doPayment = async (evt: H3Event) => {
                 const unitRealMoney = Number(giftPackage.price_real_money || 0);
                 const totalPlatformCoins = unitPlatformCoins * quantity;
                 const totalRealMoney = unitRealMoney * quantity;
+                const cashAmountMinor = getGiftPaymentAmountMinor(giftPackage.price_real_money, quantity);
+                if (paymentMethod !== 'ptb' && cashAmountMinor === null) {
+                    setResponseStatus(evt, 200);
+                    return { code: -11, msg: '礼包现金价格配置无效', data: null };
+                }
 
                 giftOrderContext = {
                     packageId,
@@ -1872,12 +2034,13 @@ export const doPayment = async (evt: H3Event) => {
 
                 if (paymentMethod === 'ptb') {
                     resolvedPrice = totalPlatformCoins.toString();
-                } else if (totalRealMoney > 0) {
-                    resolvedPrice = totalRealMoney.toString();
+                } else {
+                    resolvedPrice = (cashAmountMinor! / 100).toFixed(2);
                 }
             } catch (error: any) {
                 console.error('[doPayment] 礼包订单解析失败:', error);
-                // 解析失败不影响下单，继续走原流程
+                setResponseStatus(evt, 200);
+                return { code: -11, msg: '礼包订单参数或价格配置无效', data: null };
             }
         }
 
@@ -1913,9 +2076,7 @@ export const doPayment = async (evt: H3Event) => {
             || normalizedProductNameForType.includes('ptb')
             || serverUrl.includes('cashier');
         // 月卡 / 终身卡订单：前端传 cashier_payment=true，且商品名明确匹配
-        const isCardOrder = isCashierPayment
-            && (normalizedProductNameForType.includes('月卡')
-                || normalizedProductNameForType.includes('终身卡'));
+        const isCardOrder = cardProduct !== null;
 
         // 读取商品配置并强校验价格：礼包 / 平台币充值 / 月卡终身卡 均跳过 rechargeConfig 校验
         if (!isGiftOrder && !isPlatformCoinRecharge && !isCardOrder) {
@@ -2319,7 +2480,7 @@ export const doPayment = async (evt: H3Event) => {
 
             // 记录不存在，执行插入
             // 生成商户订单号
-            const mchOrderId = orderId || `zfb_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+            const mchOrderId = isGiftOrder || cardProduct ? transactionId : orderId || `zfb_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
 
             // 预先获取渠道ID
             const { channelId: zfbChannelId } = await selectProviderBySystemParam(amountNum, 'zfb', transactionId);
@@ -2388,7 +2549,7 @@ export const doPayment = async (evt: H3Event) => {
                     ),
                     device: deviceForGateway,
                     param: transactionId
-                }, { paymentMethod, agentId, appId, gameId });
+                }, { paymentMethod, agentId, appId, gameId }, isGiftOrder || cardProduct ? zfbChannelId : undefined);
 
                 if (thirdPartyResult.code === 1) {
                     // 支付接口调用成功，更新订单状态为处理中
@@ -2443,7 +2604,7 @@ export const doPayment = async (evt: H3Event) => {
 
         } else if (paymentMethod === 'wx') {
             // 微信支付
-            const amountNum = parseFloat(price);
+            const amountNum = parseFloat(String(resolvedPrice));
             const transactionId = `wx_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
 
             // 如果有 attachInfo，先检查订单是否存在
@@ -2566,7 +2727,7 @@ export const doPayment = async (evt: H3Event) => {
 
             // 记录不存在，执行插入
             // 生成商户订单号
-            const mchOrderId = orderId || `wx_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+            const mchOrderId = isGiftOrder || cardProduct ? transactionId : orderId || `wx_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
 
             // 预先获取渠道ID
             const { channelId: wxChannelId } = await selectProviderBySystemParam(amountNum, 'wx', transactionId);
@@ -2636,7 +2797,7 @@ export const doPayment = async (evt: H3Event) => {
                     ),
                     device: deviceForGateway,
                     param: transactionId
-                }, { paymentMethod, agentId, appId, gameId });
+                }, { paymentMethod, agentId, appId, gameId }, isGiftOrder || cardProduct ? wxChannelId : undefined);
 
                 if (thirdPartyResult.code === 1) {
                     // 支付接口调用成功，更新订单状态为处理中
@@ -2789,50 +2950,63 @@ async function fixPaymentWay(localOrder: any, callbackBody: any, requestId: stri
 /**
  * 调用第三方支付接口
  */
-import { executePaymentBySystemParam, selectProviderBySystemParam, type RoutingContext, type ThirdPartyRequest } from '../utils/paymentGateways';
+import { executePaymentByChannelId, executePaymentBySystemParam, selectProviderBySystemParam, type RoutingContext, type ThirdPartyRequest } from '../utils/paymentGateways';
 
-async function callThirdPartyPayment(paymentData: ThirdPartyRequest, _ctx: RoutingContext) {
+async function callThirdPartyPayment(paymentData: ThirdPartyRequest, _ctx: RoutingContext, channelId?: string) {
+    if (channelId) return executePaymentByChannelId(channelId, paymentData);
     // 根据系统参数 payment 选择网关参数集与方法
     return await executePaymentBySystemParam(paymentData);
 }
 
-async function processGiftOrder(localOrder: Payment, requestId: string, tradeNo?: string): Promise<boolean> {
+async function processGiftOrder(
+    localOrder: Payment,
+    requestId: string,
+    paymentEvidence: { kind: 'platform-coins' } | { kind: 'cash'; amount: unknown },
+    tradeNo?: string,
+): Promise<boolean> {
     const serverUrlRaw = String(localOrder.server_url || '');
     if (!serverUrlRaw.startsWith('gift://')) {
         return false;
     }
 
-    if ((localOrder.msg || '').startsWith('GIFT_')) {
+    const isPlatformCoinPayment = paymentEvidence.kind === 'platform-coins';
+    const cashGift = paymentEvidence.kind === 'cash' ? await validateCashGiftPayment(localOrder, paymentEvidence.amount) : null;
+
+    if (isPlatformCoinPayment && (localOrder.msg || '').startsWith('GIFT_')) {
         return true;
     }
 
 
     try {
-        const encoded = serverUrlRaw.slice('gift://'.length);
-        const decoded = decodeURIComponent(encoded);
-        const meta = JSON.parse(decoded || '{}');
-        // 支持简化字段名（pid/cid/sid）和完整字段名
-        const packageId = Number(meta.pid || meta.package_id || meta.packageId);
-        const characterUuid = String(meta.cid || meta.character_uuid || meta.characterUuid || '');
-        // 🔒 安全限制：强制购买数量为1，防止刷单
-        const quantity = 1;
-        const serverId = String(meta.sid || meta.server_id || meta.serverId || localOrder.world_id || 1);
-
-        if (!packageId || !characterUuid) {
-            console.error(`[${requestId}] 礼包订单参数缺失:`, meta);
-            await PaymentModel.updateByTransactionId(localOrder.transaction_id || '', {
-                msg: 'GIFT_ERROR:参数缺失'
-            });
-            return true;
-        }
-
-        const giftPackage = await ExternalGiftPackageModel.getGiftPackageById(packageId);
+        const { packageId, characterUuid, quantity, serverId } = cashGift
+            || parseGiftPaymentMetadata(serverUrlRaw, localOrder.world_id || 1);
+        const giftPackage = cashGift?.giftPackage || await ExternalGiftPackageModel.getGiftPackageById(packageId);
         if (!giftPackage) {
             console.error(`[${requestId}] 礼包不存在, package_id=${packageId}`);
             await PaymentModel.updateByTransactionId(localOrder.transaction_id || '', {
                 msg: 'GIFT_ERROR:礼包不存在'
             });
             return true;
+        }
+
+        if (!isPlatformCoinPayment) {
+            const claim = await sql({
+                query: `UPDATE PaymentRecords SET payment_status = 3, msg = 'GIFT_PROCESSING', callback_at = ?
+                        WHERE transaction_id = ? AND payment_status <> 3
+                          AND (msg IS NULL OR (msg NOT LIKE 'GIFT_%' AND msg <> '礼包发放成功'))`,
+                values: [getCurrentFormattedTime(), localOrder.transaction_id],
+            }) as { affectedRows: number };
+            if (claim.affectedRows !== 1) return true;
+
+            try {
+                if (await getSystemParam('payment_routing_enabled', 'false') === 'true') {
+                    const { getOrderRuleMapping, incrementRedisUsedQuota } = await import('../model/paymentRouting');
+                    const ruleId = await getOrderRuleMapping(localOrder.transaction_id || '');
+                    if (ruleId) await incrementRedisUsedQuota(ruleId, toPaymentMinorUnits(localOrder.amount)! / 100);
+                }
+            } catch (error) {
+                console.error(`[${requestId}] 支付路由额度累加失败:`, error);
+            }
         }
 
         // thirdparty_uid 使用角色 UUID（role_id）
@@ -2857,6 +3031,7 @@ async function processGiftOrder(localOrder: Payment, requestId: string, tradeNo?
             await PaymentModel.updateByTransactionId(localOrder.transaction_id || '', {
                 msg: 'GIFT_ERROR:收货角色不属于当前账号或不存在'
             });
+            if (!isPlatformCoinPayment) throw new Error('收货角色不属于当前账号或不存在');
             return true;
         }
 
@@ -2867,14 +3042,9 @@ async function processGiftOrder(localOrder: Payment, requestId: string, tradeNo?
             await PaymentModel.updateByTransactionId(localOrder.transaction_id || '', {
                 msg: `GIFT_ERROR:${checkResult.reason}`
             });
+            if (!isPlatformCoinPayment) throw new Error(checkResult.reason || '礼包不可购买');
             return true;
         }
-
-        const isPlatformCoinPayment =
-            (localOrder.payment_way || '') === '平台币' ||
-            (localOrder.payment_way || '').includes('平台币') ||
-            (localOrder.transaction_id || '').startsWith('ptb_') ||
-            (localOrder.mch_order_id || '').startsWith('ptb_');
 
         const unitPlatformCoins = Number(giftPackage.price_platform_coins || 0);
         const unitRealMoney = Number(giftPackage.price_real_money || 0);
@@ -2934,6 +3104,7 @@ async function processGiftOrder(localOrder: Payment, requestId: string, tradeNo?
                 await PaymentModel.updateByTransactionId(localOrder.transaction_id || '', {
                     msg: `GIFT_DELIVERY_FAILED:${deliveryResult.message || ''}`
                 });
+                if (!isPlatformCoinPayment) throw new Error(deliveryResult.message || '礼包发放失败');
             }
         }
     } catch (error: any) {
@@ -2941,6 +3112,7 @@ async function processGiftOrder(localOrder: Payment, requestId: string, tradeNo?
         await PaymentModel.updateByTransactionId(localOrder.transaction_id || '', {
             msg: `GIFT_ERROR:${error?.message || error}`
         });
+        if (!isPlatformCoinPayment) throw error;
     }
 
     return true;
@@ -2973,22 +3145,19 @@ export const handleThirdPartyNotify = async (evt: H3Event) => {
             body = query;
         }
 
-
+        const rawBody = { ...body };
+        const successResponse = rawBody.state !== undefined && rawBody.outTradeNo !== undefined ? 'SUCCESS' : 'success';
+        body = normalizePaymentNotification(rawBody);
         // 检查订单状态（先检查，避免查询不必要的订单）
         if (body.trade_status !== 'TRADE_SUCCESS') {
             setResponseStatus(evt, 200);
-            return 'success'; // 即使不是成功状态也返回success避免重复通知
+            return successResponse; // 即使不是成功状态也返回success避免重复通知
         }
 
 
         // 查找本地订单 - 使用 trade_no 匹配 mch_order_id
 
-        const result = await sql({
-            query: 'SELECT * FROM PaymentRecords WHERE mch_order_id = ? LIMIT 1',
-            values: [body.trade_no]
-        }) as any[];
-
-        const localOrder = result.length > 0 ? result[0] : null;
+        const localOrder = await findPaymentNotificationOrder<Payment>(rawBody, sql);
 
         if (!localOrder) {
             console.error(`[${requestId}] 订单不存在, trade_no:`, body.trade_no);
@@ -2999,7 +3168,14 @@ export const handleThirdPartyNotify = async (evt: H3Event) => {
 
         // 验签：根据订单 the payment_id（渠道ID）选择对应的网关
         const dbChannelId = localOrder.payment_id;
+        if (getCardProduct(localOrder.product_name) && !dbChannelId) throw new Error('卡订单缺少实际支付渠道');
         const channelId = String(dbChannelId || '1');
+        const isCashGiftOrder = String(localOrder.server_url || '').startsWith('gift://');
+        if (!isCashGiftOrder && !getCardProduct(localOrder.product_name) && String(localOrder.mch_order_id) !== String(body.trade_no)) {
+            setResponseStatus(evt, 200);
+            return 'fail';
+        }
+        if (isCashGiftOrder && !dbChannelId) throw new Error('礼包订单缺少实际支付渠道');
 
         const { getProviderByChannelId } = await import('../utils/paymentGateways');
         let provider, credentials;
@@ -3009,6 +3185,8 @@ export const handleThirdPartyNotify = async (evt: H3Event) => {
             credentials = result.credentials;
         } catch (error) {
             console.error(`[${requestId}] 获取支付渠道配置失败:`, error);
+            if (isCashGiftOrder) throw error;
+            if (getCardProduct(localOrder.product_name)) throw error;
             // 降级到系统默认配置
             const { selectProviderBySystemParam } = await import('../utils/paymentGateways');
             const result = await selectProviderBySystemParam();
@@ -3016,53 +3194,47 @@ export const handleThirdPartyNotify = async (evt: H3Event) => {
             credentials = result.credentials;
         }
 
-        const verified = provider.verify ? provider.verify(body, credentials) : true;
+        const verified = provider.verify?.(rawBody, credentials) === true;
         if (!verified) {
             console.error(`[${requestId}] 签名验证失败! 渠道ID: ${channelId}`);
             setResponseStatus(evt, 200);
             return 'fail';
         }
-
-
-        // 检查订单是否已经处理过
-        if (localOrder.payment_status === 3) {
+        if (!String(localOrder.server_url || '').startsWith('gift://') && getCardProduct(localOrder.product_name)) {
+            if (typeof provider.verify !== 'function' || verified !== true) return 'fail';
+            validateCardNotificationIdentifiers(localOrder, rawBody);
+            const paidAmount = body.state !== undefined ? gatewayMinorUnitsToYuan(body.amount) : body.money;
+            await activateVerifiedCard(localOrder, paidAmount);
             setResponseStatus(evt, 200);
-            return 'success';
+            return (body.state !== undefined ? 'SUCCESS' : 'success');
         }
 
-        // 验证金额
-        const notifyAmount = parseFloat(body.money);
-        const orderAmount = parseFloat(String(localOrder.amount || 0));
+        if (isCashGiftOrder) validateGiftNotificationIdentifiers(localOrder, rawBody);
 
-        if (Math.abs(notifyAmount - orderAmount) > 0.01) {
-            console.error(`[${requestId}] 金额不匹配:`, { notify: notifyAmount, order: orderAmount });
+
+        // 验证金额
+        const notifyAmountMinor = toPaymentMinorUnits(body.money);
+        const orderAmountMinor = toPaymentMinorUnits(localOrder.amount);
+
+        if (notifyAmountMinor === null || orderAmountMinor === null || notifyAmountMinor !== orderAmountMinor) {
+            console.error(`[${requestId}] 支付金额无效或不匹配`);
             setResponseStatus(evt, 200);
             return 'fail';
         }
+        const notifyAmount = notifyAmountMinor / 100;
+        if (isCashGiftOrder) await validateCashGiftPayment(localOrder, body.money);
 
-        // ── 月卡 / 终身卡 专项金额校验 ───────────────────────────────────────
-        // 固定价格配置（与前端 card-payment.vue CARD_CONFIG 保持一致）
-        const CARD_PRICE_CONFIG: Record<string, number> = {
-            '月卡':   328,
-            '终身卡': 980,
-        };
-        const productNameStr = String(localOrder.product_name || '');
-        const cardPriceKey = Object.keys(CARD_PRICE_CONFIG).find(k => productNameStr.includes(k));
-        if (cardPriceKey) {
-            const expectedPrice = CARD_PRICE_CONFIG[cardPriceKey];
-            if (Math.abs(notifyAmount - expectedPrice) > 0.01) {
-                console.error(`[${requestId}] 月卡金额校验失败:`, {
-                    product: productNameStr,
-                    expected: expectedPrice,
-                    notify: notifyAmount,
-                });
-                setResponseStatus(evt, 200);
-                return 'fail';
-            }
-            console.log(`[${requestId}] 月卡金额校验通过: ${productNameStr} ¥${notifyAmount}`);
+        if (localOrder.payment_status === 3) {
+            setResponseStatus(evt, 200);
+            return successResponse;
         }
-        // ─────────────────────────────────────────────────────────────────────
-
+        if (isCashGiftOrder) {
+            await fixPaymentWay(localOrder, body, requestId);
+            const gatewayTradeNo = String(rawBody.tradeNo || rawBody.trade_no || localOrder.mch_order_id || '');
+            await processGiftOrder(localOrder, requestId, { kind: 'cash', amount: body.money }, gatewayTradeNo);
+            setResponseStatus(evt, 200);
+            return successResponse;
+        }
 
         // 更新订单状态
 
@@ -3089,66 +3261,7 @@ export const handleThirdPartyNotify = async (evt: H3Event) => {
         }
         // --- End ---
 
-        const giftHandled = await processGiftOrder(localOrder, requestId, body.trade_no);
-
-        // ── 月卡 / 终身卡激活（直接写 DB，无需调用内部接口）─────────────────────
-        if (!giftHandled && cardPriceKey) {
-            try {
-                // 固定配置（与前端 CARD_CONFIG 保持一致）
-                const CARD_DB_CONFIG: Record<string, { card_type: string; daily_coins: number; expire_days: number | null }> = {
-                    '月卡':   { card_type: 'monthly',  daily_coins: 648, expire_days: 30 },
-                    '终身卡': { card_type: 'lifetime', daily_coins: 500, expire_days: null },
-                };
-                const cfg = CARD_DB_CONFIG[cardPriceKey];
-
-                // 防重：检查该 transaction_id 是否已激活
-                const existing = await sql({
-                    query: 'SELECT id FROM MonthlyCards WHERE transaction_id = ? LIMIT 1',
-                    values: [localOrder.transaction_id],
-                }) as any[];
-
-                if (existing.length > 0) {
-                    console.warn(`[${requestId}] 月卡已激活，跳过重复写入:`, localOrder.transaction_id);
-                } else {
-                    // 计算开始 / 到期时间（北京时间，只取日期部分 YYYY-MM-DD）
-                    const now = new Date();
-                    now.setTime(now.getTime() + 8 * 60 * 60 * 1000);
-                    const startAt = now.toISOString().slice(0, 10); // 只要日期
-                    let expireAt: string | null = null;
-                    if (cfg.expire_days !== null) {
-                        const exp = new Date(now);
-                        exp.setDate(exp.getDate() + cfg.expire_days);
-                        expireAt = exp.toISOString().slice(0, 10); // 只要日期
-                    }
-
-                    await sql({
-                        query: `INSERT INTO MonthlyCards
-                                    (user_id, card_type, daily_coins, start_date, expire_date,
-                                     transaction_id, is_active, purchase_amount)
-                                VALUES (?, ?, ?, ?, ?, ?, 1, ?)`,
-                        values: [
-                            localOrder.user_id, cfg.card_type, cfg.daily_coins,
-                            startAt, expireAt, localOrder.transaction_id,
-                            notifyAmount,
-                        ],
-                    });
-
-                    console.log(`[${requestId}] 月卡激活成功: user=${localOrder.user_id} type=${cfg.card_type} expire=${expireAt ?? '永久'}`);
-                }
-            } catch (cardErr) {
-                console.error(`[${requestId}] 月卡激活失败:`, cardErr);
-                // 激活失败不影响回调响应，但记录日志
-                try {
-                    await sql({
-                        query: 'INSERT INTO logs (log_type, log_content) VALUES (?, ?)',
-                        values: ['monthly_card_activate_error', `transaction_id=${localOrder.transaction_id} user=${localOrder.user_id} err=${String(cardErr)}`],
-                    });
-                } catch {}
-            }
-        }
-        // ─────────────────────────────────────────────────────────────────────
-
-        if (!giftHandled && !cardPriceKey) {
+        if (!getCardProduct(localOrder.product_name)) {
             // 延迟通知游戏服（非礼包、非月卡订单）
             setTimeout(async () => {
                 try {
@@ -3168,7 +3281,7 @@ export const handleThirdPartyNotify = async (evt: H3Event) => {
         const endTime = Date.now();
         const processingTime = endTime - startTime;
         setResponseStatus(evt, 200);
-        return 'success';
+        return successResponse;
 
     } catch (error: any) {
         const endTime = Date.now();
@@ -3213,15 +3326,7 @@ export const handleCashierPaymentNotify = async (evt: H3Event) => {
         // ★ 保存原始 body（归一化前），验签必须用原始字段，否则额外字段会污染签名计算
         const rawBody = { ...body };
 
-        // -- 字段归一化：兼容众合支付（state/outTradeNo/amount-分）和其他渠道
-        if (body.state !== undefined && body.outTradeNo !== undefined) {
-            body.trade_status = body.state === 1 ? 'TRADE_SUCCESS' : 'TRADE_FAILED';
-            // ★ extParam = 我们发给众合的 transactionId（服务端生成，DB 里的那个）
-            //   outTradeNo = 客户端预生成的 ID，可能和 DB 里不一致，不能用来查单
-            body.trade_no     = body.extParam || body.outTradeNo;
-            body.out_trade_no = body.tradeNo;
-            body.money        = (Number(body.amount) / 100).toFixed(2);
-        }
+        body = normalizePaymentNotification(rawBody);
 
         // 检查订单状态（先检查，避免查询不必要的订单）
         if (body.trade_status !== 'TRADE_SUCCESS') {
@@ -3232,12 +3337,7 @@ export const handleCashierPaymentNotify = async (evt: H3Event) => {
 
         // 查找本地订单 - 兼容众合支付(outTradeNo=transaction_id)和其他渠道(trade_no=mch_order_id)
 
-        const result = await sql({
-            query: 'SELECT * FROM PaymentRecords WHERE transaction_id = ? OR mch_order_id = ? LIMIT 1',
-            values: [body.trade_no, body.trade_no]
-        }) as any[];
-
-        const localOrder = result.length > 0 ? result[0] : null;
+        const localOrder = await findPaymentNotificationOrder<Payment>(rawBody, sql);
 
         if (!localOrder) {
             console.error(`[${requestId}] 订单不存在, trade_no:`, body.trade_no);
@@ -3246,9 +3346,17 @@ export const handleCashierPaymentNotify = async (evt: H3Event) => {
         }
 
 
-        // 验签：根据订单 the payment_id（渠道ID）选择对应的网关
+        // 验签：礼包必须使用订单记录的实际支付渠道。
         const dbChannelId = localOrder.payment_id;
+        if (getCardProduct(localOrder.product_name) && !dbChannelId) throw new Error('卡订单缺少实际支付渠道');
         const channelId = String(dbChannelId || '1');
+        const isCashGiftOrder = String(localOrder.server_url || '').startsWith('gift://');
+        if (!isCashGiftOrder && !getCardProduct(localOrder.product_name) && String(localOrder.mch_order_id) !== String(body.trade_no)
+            && String(localOrder.transaction_id) !== String(body.trade_no)) {
+            setResponseStatus(evt, 200);
+            return 'fail';
+        }
+        if (isCashGiftOrder && !dbChannelId) throw new Error('礼包订单缺少实际支付渠道');
 
         const { getProviderByChannelId } = await import('../utils/paymentGateways');
         let provider, credentials;
@@ -3258,35 +3366,53 @@ export const handleCashierPaymentNotify = async (evt: H3Event) => {
             credentials = result.credentials;
         } catch (error) {
             console.error(`[${requestId}] 获取支付渠道配置失败:`, error);
-            // 降级到系统默认配置
-            const { selectProviderBySystemParam } = await import('../utils/paymentGateways');
+            if (isCashGiftOrder || getCardProduct(localOrder.product_name)) throw error;
             const result = await selectProviderBySystemParam();
             provider = result.provider;
             credentials = result.credentials;
         }
 
-        const verified = provider.verify ? provider.verify(rawBody, credentials) : true;
+        const verified = provider.verify?.(rawBody, credentials) === true;
         if (!verified) {
             console.error(`[${requestId}] 签名验证失败! 渠道ID: ${channelId}`);
             setResponseStatus(evt, 200);
             return 'fail';
         }
-
-
-        // 检查订单是否已经处理过
-        if (localOrder.payment_status === 3) {
+        if (!String(localOrder.server_url || '').startsWith('gift://') && getCardProduct(localOrder.product_name)) {
+            if (typeof provider.verify !== 'function' || verified !== true) return 'fail';
+            validateCardNotificationIdentifiers(localOrder, rawBody);
+            const paidAmount = body.state !== undefined ? gatewayMinorUnitsToYuan(body.amount) : body.money;
+            await activateVerifiedCard(localOrder, paidAmount);
             setResponseStatus(evt, 200);
             return 'SUCCESS';
         }
 
-        // 验证金额
-        const notifyAmount = parseFloat(body.money);
-        const orderAmount = parseFloat(String(localOrder.amount || 0));
+        if (isCashGiftOrder) validateGiftNotificationIdentifiers(localOrder, rawBody);
 
-        if (Math.abs(notifyAmount - orderAmount) > 0.01) {
-            console.error(`[${requestId}] 金额不匹配:`, { notify: notifyAmount, order: orderAmount });
+
+        // 验证金额
+        const notifyAmountMinor = toPaymentMinorUnits(body.money);
+        const orderAmountMinor = toPaymentMinorUnits(localOrder.amount);
+
+        if (notifyAmountMinor === null || orderAmountMinor === null || notifyAmountMinor !== orderAmountMinor) {
+            console.error(`[${requestId}] 支付金额无效或不匹配`);
             setResponseStatus(evt, 200);
             return 'fail';
+        }
+        const notifyAmount = notifyAmountMinor / 100;
+        const orderAmount = orderAmountMinor / 100;
+        if (isCashGiftOrder) await validateCashGiftPayment(localOrder, body.money);
+
+        if (localOrder.payment_status === 3) {
+            setResponseStatus(evt, 200);
+            return 'SUCCESS';
+        }
+        if (isCashGiftOrder) {
+            await fixPaymentWay(localOrder, body, requestId);
+            const gatewayTradeNo = String(rawBody.tradeNo || rawBody.trade_no || localOrder.mch_order_id || '');
+            await processGiftOrder(localOrder, requestId, { kind: 'cash', amount: body.money }, gatewayTradeNo);
+            setResponseStatus(evt, 200);
+            return 'SUCCESS';
         }
 
 
@@ -3317,70 +3443,7 @@ export const handleCashierPaymentNotify = async (evt: H3Event) => {
 
         // ========== 收银台支付：区分月卡激活 vs 普通平台币充值 ==========
 
-        // 固定价格配置（与 doPayment CARD_PRICE_CONFIG 保持一致）
-        const CARD_PRICE_CONFIG: Record<string, number> = { '月卡': 328, '终身卡': 980 };
-        const CARD_DB_CONFIG: Record<string, { card_type: string; daily_coins: number; expire_days: number | null }> = {
-            '月卡':   { card_type: 'monthly',  daily_coins: 648, expire_days: 30 },
-            '终身卡': { card_type: 'lifetime', daily_coins: 500, expire_days: null },
-        };
-        const productNameStr2 = String(localOrder.product_name || '');
-        const cardPriceKey2 = Object.keys(CARD_PRICE_CONFIG).find(k => productNameStr2.includes(k));
-
-        if (cardPriceKey2) {
-            // ── 月卡 / 终身卡：激活权益，不发平台币 ──────────────────────────
-            try {
-                // 金额二次校验
-                const expectedCardPrice = CARD_PRICE_CONFIG[cardPriceKey2];
-                if (Math.abs(notifyAmount - expectedCardPrice) > 0.01) {
-                    console.error(`[${requestId}] 月卡金额校验失败:`, { expected: expectedCardPrice, notify: notifyAmount });
-                    setResponseStatus(evt, 200);
-                    return 'fail';
-                }
-
-                // 防重
-                const existingCard = await sql({
-                    query: 'SELECT id FROM MonthlyCards WHERE transaction_id = ? LIMIT 1',
-                    values: [localOrder.transaction_id],
-                }) as any[];
-
-                if (existingCard.length > 0) {
-                    console.warn(`[${requestId}] 月卡已激活，跳过重复写入:`, localOrder.transaction_id);
-                } else {
-                    const cfg2 = CARD_DB_CONFIG[cardPriceKey2];
-                    const now2 = new Date();
-                    now2.setTime(now2.getTime() + 8 * 60 * 60 * 1000);
-                    const startAt2 = now2.toISOString().slice(0, 10);
-                    let expireAt2: string | null = null;
-                    if (cfg2.expire_days !== null) {
-                        const exp2 = new Date(now2);
-                        exp2.setDate(exp2.getDate() + cfg2.expire_days);
-                        expireAt2 = exp2.toISOString().slice(0, 10);
-                    }
-
-                    await sql({
-                        query: `INSERT INTO MonthlyCards
-                                    (user_id, card_type, daily_coins, start_date, expire_date,
-                                     transaction_id, is_active, purchase_amount)
-                                VALUES (?, ?, ?, ?, ?, ?, 1, ?)`,
-                        values: [
-                            localOrder.user_id, cfg2.card_type, cfg2.daily_coins,
-                            startAt2, expireAt2, localOrder.transaction_id,
-                            notifyAmount,
-                        ],
-                    });
-                    console.log(`[${requestId}] 月卡激活成功(cashier): user=${localOrder.user_id} type=${cfg2.card_type} expire=${expireAt2 ?? '永久'}`);
-                }
-            } catch (cardErr2: any) {
-                console.error(`[${requestId}] 月卡激活失败(cashier):`, cardErr2);
-                try {
-                    await sql({
-                        query: 'INSERT INTO logs (log_type, log_content) VALUES (?, ?)',
-                        values: ['monthly_card_activate_error', `cashier transaction_id=${localOrder.transaction_id} user=${localOrder.user_id} err=${String(cardErr2)}`],
-                    });
-                } catch {}
-            }
-
-        } else {
+        if (!getCardProduct(localOrder.product_name)) {
             // ── 普通平台币充值 ────────────────────────────────────────────────
             try {
                 // 计算应该到账的平台币数量（按SystemParams系数，默认1:10）
@@ -3394,7 +3457,7 @@ export const handleCashierPaymentNotify = async (evt: H3Event) => {
                     values: [localOrder.user_id],
                 }) as any[];
 
-                if (user.length === 0) {
+                if (!localOrder.user_id || user.length === 0) {
                     console.error(`[${requestId}] 用户不存在:`, localOrder.user_id);
                     setResponseStatus(evt, 200);
                     return 'fail';
@@ -3531,10 +3594,16 @@ export const queryPaymentOrder = async (evt: H3Event) => {
                 msg: '订单不存在:' + transaction_id
             };
         }
+        const isGiftOrder = String(orderDetail.server_url || '').startsWith('gift://');
 
+
+        if (!String(orderDetail.server_url || '').startsWith('gift://') && getCardProduct(orderDetail.product_name)) {
+            return await queryVerifiedCardPayment(orderDetail);
+        }
 
         // 如果订单已经支付成功，直接返回成功状态
         if (orderDetail.payment_status === 3) {
+            if (isGiftOrder) return giftOrderQueryResponse(orderDetail);
             return {
                 code: 200,
                 msg: '订单已支付',
@@ -3549,20 +3618,23 @@ export const queryPaymentOrder = async (evt: H3Event) => {
         // 动态导入询单工具函数
         const { executeQueryBySystemParam, isSupportQueryBySystemParam } = await import('../utils/paymentGateways');
 
-        // 检查当前支付渠道是否支持询单
-        const supportQuery = await isSupportQueryBySystemParam();
-        if (!supportQuery) {
-            return {
-                code: 400,
-                msg: '当前支付渠道不支持询单功能'
-            };
-        }
-
-        // 调用第三方询单接口
-        const queryResult = await executeQueryBySystemParam({
-            out_trade_no: orderDetail.mch_order_id,
+        const queryRequest = {
+            out_trade_no: isGiftOrder ? orderDetail.transaction_id : orderDetail.mch_order_id,
             trade_no: orderDetail.mch_order_id
-        });
+        };
+        let queryResult: import('../utils/paymentGateways').QueryOrderResponse;
+        if (isGiftOrder) {
+            if (!orderDetail.payment_id) throw new Error('礼包订单缺少实际支付渠道');
+            const { getProviderByChannelId } = await import('../utils/paymentGateways');
+            const { provider, credentials } = getProviderByChannelId(String(orderDetail.payment_id));
+            if (!provider.query) return { code: 400, msg: '订单支付渠道不支持询单，无法确认实付金额' };
+            queryResult = await provider.query(queryRequest, credentials);
+        } else {
+            if (!await isSupportQueryBySystemParam()) {
+                return { code: 400, msg: '当前支付渠道不支持询单功能' };
+            }
+            queryResult = await executeQueryBySystemParam(queryRequest);
+        }
 
 
         if (queryResult.code === 0) {
@@ -3574,6 +3646,11 @@ export const queryPaymentOrder = async (evt: H3Event) => {
 
                 // 调用到账逻辑
                 await processSuccessfulPayment(orderDetail, queryResult);
+                if (isGiftOrder) {
+                    const updatedOrder = await PaymentModel.detailByTransId(transaction_id);
+                    if (!updatedOrder) throw new Error('无法确认礼包处理结果');
+                    return giftOrderQueryResponse(updatedOrder);
+                }
 
                 return {
                     code: 200,
@@ -3628,6 +3705,17 @@ async function processSuccessfulPayment(orderDetail: any, queryResult: any) {
         // 2. 礼包购买订单（通过 server_url 以 gift:// 开头判断）
         const isGiftOrder = serverUrl.startsWith('gift://');
 
+        if (isGiftOrder) {
+            const storedTradeNo = String(orderDetail.mch_order_id || '');
+            const reportedTradeNo = String(queryResult.trade_no || '');
+            if (queryResult.code !== 0 || queryResult.status !== 1
+                || queryResult.out_trade_no !== orderDetail.transaction_id
+                || !storedTradeNo || !reportedTradeNo
+                || (storedTradeNo !== orderDetail.transaction_id && reportedTradeNo !== storedTradeNo)) {
+                throw new Error('支付渠道未返回匹配订单的成功支付凭据');
+            }
+        }
+
         if (isPlatformCoinRecharge && !isGiftOrder) {
 
             // 计算应该到账的平台币数量
@@ -3670,110 +3758,12 @@ async function processSuccessfulPayment(orderDetail: any, queryResult: any) {
 
 
         } else if (isGiftOrder) {
-
-            // 解析礼包元数据
-            const metaStr = serverUrl.replace('gift://', '');
-            let meta: any = {};
-            try {
-                meta = JSON.parse(decodeURIComponent(metaStr));
-            } catch (e) {
-                console.error('[PaymentQuery] 礼包元数据解析失败:', e);
-            }
-
-            const packageId = meta.pid;
-            const characterUuid = meta.cid;
-            const serverId = meta.sid || 1;
-
-
-            // 获取礼包信息（注意：表名是 externalgiftpackages）
-            const packageInfo: any = await sql({
-                query: 'SELECT * FROM externalgiftpackages WHERE id = ?',
-                values: [packageId]
-            });
-
-
-            if (packageInfo.length === 0) {
-                console.error('[PaymentQuery] 礼包不存在:', packageId);
-                throw new Error(`礼包不存在: id=${packageId}`);
-            }
-
-            const pkg = packageInfo[0];
-
-            // 🔒 安全校验：收货角色必须属于付款账号
-            const ownerCheck = await sql({
-                query: `SELECT gc.uuid FROM GameCharacters gc
-                        INNER JOIN SubUsers su ON gc.subuser_id = su.id
-                        WHERE su.parent_user_id = ? AND gc.uuid = ? AND gc.server_id = ?
-                        LIMIT 1`,
-                values: [orderDetail.user_id, characterUuid, Number(serverId)],
-            }) as any[];
-            if (ownerCheck.length === 0) {
-                console.error(`[PaymentQuery] 角色归属校验失败: user=${orderDetail.user_id}, role=${characterUuid}, server=${serverId}`);
-                throw new Error('收货角色不属于当前账号或不存在');
-            }
-
-            // 解析 gift_items
-            let giftItems;
-            try {
-                giftItems = typeof pkg.gift_items === 'string' ? JSON.parse(pkg.gift_items) : pkg.gift_items;
-            } catch (parseError: any) {
-                console.error('[PaymentQuery] gift_items 解析失败:', parseError.message);
-                throw new Error(`礼包物品配置解析失败: ${parseError.message}`);
-            }
-
-            // 创建礼包购买记录（如果不存在）
-            const purchaseRecord = {
-                user_id: orderDetail.user_id,
-                thirdparty_uid: characterUuid,
-                package_id: packageId,
-                package_code: pkg.package_code || '',
-                package_name: pkg.package_name,
-                quantity: 1,
-                unit_price: parseFloat(orderDetail.amount || 0),
-                total_amount: parseFloat(orderDetail.amount || 0),
-                balance_before: 0,
-                balance_after: 0,
-                gift_items: pkg.gift_items,
-                status: 'paid' as const,
-                remark: `第三方支付购买 - 询单补偿发放`
-            };
-
-            const ExternalGiftPackageModel = await import('../model/externalGiftPackage');
-
-            const createResult: any = await ExternalGiftPackageModel.createPurchaseRecord(purchaseRecord);
-            const purchaseRecordId = createResult.insertId;
-
-
-            // 使用 IDIP 方式发放礼包到游戏内
-
-            try {
-                const deliveryResult = await ExternalGiftPackageModel.deliverPackageToGameViaIDIP(
-                    purchaseRecordId,
-                    serverId.toString(),
-                    characterUuid
-                );
-
-
-                if (deliveryResult.success) {
-                    // 记录到账时间
-                    const currentTime = getCurrentFormattedTime();
-                    await PaymentModel.updateByTransactionId(orderDetail.transaction_id, {
-                        notify_at: currentTime,
-                        msg: '礼包发放成功'
-                    });
-                } else {
-                    console.error('[PaymentQuery] ❌ 礼包发放失败:', deliveryResult.message);
-                    throw new Error(deliveryResult.message || '礼包发放失败');
-                }
-            } catch (deliveryError: any) {
-                console.error('[PaymentQuery] ❌ 礼包发放异常:', deliveryError.message || deliveryError);
-                console.error('[PaymentQuery] 异常堆栈:', deliveryError.stack);
-                throw deliveryError;
-            }
-
-            // 更新订单状态
-            await PaymentModel.updateOrderStatus(orderDetail.transaction_id, 3);
-
+            await processGiftOrder(
+                orderDetail,
+                `query_${orderDetail.transaction_id}`,
+                { kind: 'cash', amount: queryResult.money },
+                queryResult.trade_no,
+            );
         }
 
 

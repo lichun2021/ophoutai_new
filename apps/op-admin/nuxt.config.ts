@@ -29,7 +29,6 @@ export default defineNuxtConfig({
   
   runtimeConfig: {
     baseUrl: process.env.BASE_URL || 'http://localhost:3003',
-    adminLoginIpWhitelist: process.env.ADMIN_LOGIN_IP_WHITELIST || '*',
     
     public: {
       apiBaseURL: process.env.API_BASE_URL || process.env.BASE_URL || 'http://localhost:3003',

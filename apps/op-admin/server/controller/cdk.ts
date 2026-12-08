@@ -46,8 +46,9 @@ const releaseCdkLock = async (lockKey: string, lockValue: string): Promise<void>
 
 // 按区服动态创建 IdipClient（优先使用 GameServers.webhost）
 const createIdipClientForServer = async (identifier: string): Promise<IdipClient> => {
-  const cfg = await getGameServerByIdentifier(identifier).catch(() => null);
-  const rawBase = (cfg?.webhost || process.env.GM_BASE_URL || '').replace(/\/+$/, '');
+  const cfg = await getGameServerByIdentifier(identifier);
+  if (!cfg || cfg.is_active !== 1) throw new Error('未找到已启用的游戏服务器');
+  const rawBase = cfg.webhost.replace(/\/+$/, '');
   const baseURL = rawBase.includes('/script') ? rawBase : `${rawBase}/script`;
   const timeoutMs = parseInt(process.env.GM_TIMEOUT_MS || '10000');
   return new IdipClient({ baseURL, directMode: true, timeoutMs });

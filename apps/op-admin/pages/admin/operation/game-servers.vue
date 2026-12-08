@@ -21,7 +21,6 @@
               <th>webhost</th>
               <th>dbip</th>
               <th>bname</th>
-              <th>dbuser</th>
               <th>启用</th>
               <th>CDK</th>
               <th>计在线</th>
@@ -36,7 +35,6 @@
               <td class="mono">{{ row.webhost }}</td>
               <td class="mono">{{ row.dbip }}</td>
               <td class="mono">{{ row.bname }}</td>
-              <td class="mono">{{ row.dbuser }}</td>
               <td><span :class="['badge', row.is_active ? 'green' : 'gray']">{{ row.is_active ? '启用' : '停用' }}</span></td>
               <td><span :class="['badge', row.allow_cdk_redeem ? 'blue' : 'gray']">{{ row.allow_cdk_redeem ? '允许' : '禁止' }}</span></td>
               <td><span :class="['badge', row.count_online === 0 ? 'gray' : 'green']">{{ row.count_online === 0 ? '不计' : '计入' }}</span></td>
@@ -47,7 +45,7 @@
               </td>
             </tr>
             <tr v-if="!rows.length">
-              <td colspan="11" class="empty">暂无数据</td>
+              <td colspan="10" class="empty">暂无数据</td>
             </tr>
           </tbody>
         </table>
@@ -83,11 +81,11 @@
           </div>
           <div class="form-row">
             <label>dbuser</label>
-            <input v-model="form.dbuser" placeholder="数据库用户名" />
+            <input v-model="form.dbuser" :placeholder="modal.mode === 'create' ? '数据库用户名' : '同一数据库主机可留空沿用'" autocomplete="off" />
           </div>
           <div class="form-row">
             <label>dbpass</label>
-            <input v-model="form.dbpass" placeholder="数据库密码" />
+            <input v-model="form.dbpass" type="password" autocomplete="new-password" :placeholder="modal.mode === 'create' ? '数据库密码' : '同一数据库主机可留空沿用'" />
           </div>
           <div class="form-row">
             <label>启用</label>
@@ -157,7 +155,7 @@ async function fetchList() {
 }
 
 function openModal(mode: 'create' | 'edit' | 'copy', row?: Row) {
-  modal.value = { visible: true, mode, currentId: mode === 'edit' ? row?.id : undefined }
+  modal.value = { visible: true, mode, currentId: row?.id }
   if (row) {
     const base = { ...row }
     delete base.id
@@ -181,7 +179,8 @@ async function submit() {
       const res = await $fetch(`/api/admin/servers/update?id=${modal.value.currentId}`, { method: 'POST', body: form.value }) as any
       if (!res?.success) throw new Error(res?.message || '更新失败')
     } else {
-      const res = await $fetch('/api/admin/servers/create', { method: 'POST', body: form.value }) as any
+      const body = modal.value.mode === 'copy' ? { ...form.value, copy_from_id: modal.value.currentId } : form.value
+      const res = await $fetch('/api/admin/servers/create', { method: 'POST', body }) as any
       if (!res?.success) throw new Error(res?.message || '创建失败')
     }
     await fetchList()

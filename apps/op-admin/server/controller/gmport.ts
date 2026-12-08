@@ -51,6 +51,7 @@ export class IdipClient {
     
     try {
       const response = await fetch(url, {
+        redirect: 'error',
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

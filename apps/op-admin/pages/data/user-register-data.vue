@@ -881,8 +881,7 @@ const banUser = async (user) => {
       method: 'POST',
       body: {
         user_id: user.id,
-        status: 1, // 封号
-        admin_id: authStore.id
+        status: 1 // 封号
       }
     });
     
@@ -922,8 +921,7 @@ const unbanUser = async (user) => {
       method: 'POST',
       body: {
         user_id: user.id,
-        status: 0, // 解封
-        admin_id: authStore.id
+        status: 0 // 解封
       }
     });
     

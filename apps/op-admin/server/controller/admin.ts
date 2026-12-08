@@ -1,10 +1,13 @@
+import { readReportPaymentAmounts } from '@quantum/shared/server/utils/reportPaymentAmounts';
 import { H3Event, readBody, readMultipartFormData, createError, defineEventHandler, getQuery, getHeader } from 'h3';
 import * as AdminModel from '../model/admin';
 import * as PlatformCoinsModel from '../model/platformCoins';
 import * as PaymentModel from '../model/payment';
 import { generate2FASecret, verify2FAToken } from '../utils/auth';
 import crypto from 'crypto';
-import { sql } from '../db';
+import { pool, sql } from '../db';
+import { createDirectPromoter } from '@quantum/shared/server/utils/createDirectPromoter';
+import { validateChannelCodeFormat } from '../utils/channelCodeValidator';
 import { getItemName, formatGiftItemsDisplay } from '../utils/itemConfig';
 import { extractWorldIdFromBName } from '../model/gameServers';
 import { queryRechargeDaily, countRechargeDaily } from '../model/rechargeDaily';
@@ -177,7 +180,7 @@ export const read = async (evt?: H3Event) => {
     }
 }
 
-export const login = async (evt: H3Event) => {
+export const login = async (evt: H3Event, loginIp: string) => {
     try {
         const body = await readBody(evt);
         const name = String(body?.name || '').trim();
@@ -186,15 +189,8 @@ export const login = async (evt: H3Event) => {
 
         console.log("login:", admin ? { id: admin.id, level: admin.level, name: admin.name } : null, name);
 
-        if (admin) {
+        if (admin && Number(admin.is_active) === 1) {
             // ===== IP 白名单校验 =====
-            // 获取客户端真实IP（阶梯：ali-cdn-real-ip > x-forwarded-for > x-real-ip）
-            const aliCdnIp = getHeader(evt, 'ali-cdn-real-ip') || '';
-            const xffRaw = getHeader(evt, 'x-forwarded-for') || '';
-            const xRealIp = getHeader(evt, 'x-real-ip') || '';
-            let loginIp = aliCdnIp || (xffRaw ? xffRaw.split(',')[0].trim() : '') || xRealIp || 'unknown';
-            if (loginIp.startsWith('::ffff:')) loginIp = loginIp.substring(7);
-
             const allowedIp = String((admin as any).allowed_ip || '').trim();
             if (allowedIp) {
                 // 支持逗号分隔多个IP："1.2.3.4,5.6.7.8"
@@ -257,7 +253,7 @@ export const login = async (evt: H3Event) => {
             // 获取管理员的完整权限信息（包含持久化的channelCodes）
             const adminWithPermissions = await AdminModel.getAdminWithPermissions(admin.id);
 
-            if (!adminWithPermissions) {
+            if (!adminWithPermissions || Number(adminWithPermissions.is_active) !== 1) {
                 return { data: null };
             }
 
@@ -282,9 +278,11 @@ export const login = async (evt: H3Event) => {
                 channel_code: adminWithPermissions.channel_code || ''
             };
 
+            const { password: _hash, google_2fa_secret: _seed, ...account } = adminWithPermissions;
             return {
+                code: 200,
                 data: {
-                    ...adminWithPermissions,
+                    ...account,
                     permissions: JSON.stringify(permissions)
                 },
             };
@@ -916,236 +914,11 @@ export const removeGameFromAllAdmins = async (evt: H3Event) => {
     }
 }
 
-// 创建代理
-export const createPromoter = async (evt: H3Event) => {
-    try {
-        const body = await readBody(evt);
-        const {
-            name,
-            password,
-            level,
-            channel_code,
-            phone,
-            settlement_type,
-            divide_rate,
-            tg_account,
-            qq_account,
-            email,
-            parent_admin_id,
-            parent_channel_code,
-            current_admin_id
-        } = body;
-
-        // 验证必填项
-        if (!name || !password || !channel_code) {
-            throw createError({
-                status: 400,
-                message: '缺少必填项：代理名称、密码、渠道代码',
-            });
-        }
-
-        // 验证等级和上级选择
-        if (level >= 2 && level <= 4 && !parent_admin_id) {
-            throw createError({
-                status: 400,
-                message: '创建2-4级代理时必须选择上级代理',
-            });
-        }
-
-        // 获取当前操作者信息
-        const currentAdminId = current_admin_id;
-        let currentAdmin = null;
-        if (currentAdminId) {
-            currentAdmin = await AdminModel.getAdminWithPermissions(currentAdminId);
-        }
-
-        // 验证分成比例权限
-        if (divide_rate !== undefined && divide_rate > 0) {
-            if (!currentAdmin) {
-                throw createError({
-                    status: 403,
-                    message: '无法获取当前用户信息',
-                });
-            }
-
-            // 超级管理员可以设置任意比例
-            if (currentAdmin.level !== 0) {
-                const currentDivideRate = currentAdmin.divide_rate || 0;
-                const maxAllowedRate = Math.max(0, currentDivideRate - 5);
-
-                if (divide_rate > maxAllowedRate) {
-                    throw createError({
-                        status: 400,
-                        message: `分成比例不能超过您的比例减5个点，最大允许设置: ${maxAllowedRate}%`,
-                    });
-                }
-            }
-        }
-
-        // 验证渠道代码格式和唯一性
-        const { validateChannelCode } = await import('../utils/channelCodeValidator');
-        const channelValidation = await validateChannelCode(channel_code);
-
-        if (!channelValidation.valid) {
-            throw createError({
-                status: 400,
-                message: channelValidation.message,
-            });
-        }
-
-        // 使用清理后的渠道代码
-        const cleanChannelCode = channelValidation.cleanCode || channel_code.trim();
-
-        // 获取创建者的游戏权限，让新创建的代理继承
-        let inheritedGameIds = [];
-        if (currentAdmin && currentAdmin.allowed_game_ids) {
-            inheritedGameIds = Array.isArray(currentAdmin.allowed_game_ids)
-                ? currentAdmin.allowed_game_ids
-                : JSON.parse(currentAdmin.allowed_game_ids || '[]');
-        }
-
-        // 唯一性重查：name 与 channel_code
-        const dupByName = await sql({
-            query: 'SELECT id FROM Admins WHERE name = ? LIMIT 1',
-            values: [name]
-        }) as any[];
-        if (dupByName.length > 0) {
-            console.warn(`[createPromoter] 名称冲突: name="${name}", 已存在的ID=${dupByName[0]?.id}`);
-            throw createError({ status: 400, message: '代理名称已存在' });
-        }
-
-        const dupByChannel = await sql({
-            query: 'SELECT id FROM Admins WHERE channel_code = ? LIMIT 1',
-            values: [cleanChannelCode]
-        }) as any[];
-        if (dupByChannel.length > 0) {
-            throw createError({ status: 400, message: '渠道代码已存在' });
-        }
-
-        // 创建管理员数据（密码使用 md5(md5(password)+salt)）
-        const SALT = '1a!@#33er4r';
-        const inner = crypto.createHash('md5').update(password).digest('hex');
-        const finalHash = crypto.createHash('md5').update(inner + SALT).digest('hex');
-        const adminData = {
-            name,
-            password: finalHash,
-            level: level || 1,
-            channel_code: cleanChannelCode, // 使用清理后的渠道代码
-            phone: phone || '',
-            settlement_type: settlement_type || 0,
-            settlement_amount: 0,
-            settlement_amount_available: 0,
-            divide_rate: divide_rate || 0,
-            tg_account: tg_account || '',
-            qq_account: qq_account || '',
-            email: email || '',
-            is_active: true, // 新创建的管理员默认启用
-            allowed_channel_codes: [],
-            allowed_game_ids: inheritedGameIds // 继承创建者的游戏权限
-        };
-
-        // 插入管理员记录
-        const result = await AdminModel.insert(adminData) as any;
-        const newAdminId = result.insertId;
-
-        // 📝 记录创建日志
-        try {
-            const { insertGmOperationLog } = await import('../model/gmOperationLogs');
-
-            // 获取客户端 IP
-            const headers = getHeaders(evt);
-            const clientIp = (headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() ||
-                (headers['x-real-ip'] as string) ||
-                evt.node.req.socket.remoteAddress || 'unknown';
-
-            await insertGmOperationLog({
-                op_type: 'create_admin',
-                server: 'system',
-                player_id: '0',
-                player_name: 'system',
-                open_id: 'system',
-                request_params: {
-                    new_admin_name: name,
-                    new_admin_level: level,
-                    new_channel_code: cleanChannelCode,
-                    divide_rate: divide_rate,
-                    client_ip: clientIp // 记录 IP 到请求参数中
-                },
-                response_result: { success: true, new_admin_id: newAdminId },
-                success: 1,
-                admin_id: currentAdmin?.id || 0,
-                admin_name: currentAdmin?.name || 'unknown'
-            });
-        } catch (logError) {
-            console.error('记录创建管理员日志失败:', logError);
-        }
-
-        // 如果有上级代理，创建代理关系
-        let resolvedParentChannelCode = parent_channel_code;
-
-        // 如果没有传递parent_channel_code但有parent_admin_id，则从数据库获取
-        if (parent_admin_id && !resolvedParentChannelCode) {
-            const parentAdmin = await AdminModel.getAdminWithPermissions(parent_admin_id);
-            if (parentAdmin && parentAdmin.channel_code) {
-                resolvedParentChannelCode = parentAdmin.channel_code;
-            }
-        }
-
-        if (resolvedParentChannelCode && channel_code) {
-            try {
-                const AgentRelationships = await import('../model/agentRelationships');
-
-                // 检查关系是否已存在
-                const existingRelations = await AgentRelationships.findByChildChannelCode(channel_code);
-                if (existingRelations.length > 0) {
-                    // 代理关系已存在，跳过创建
-                } else {
-                    const result = await AgentRelationships.insert({
-                        parent_channel_code: resolvedParentChannelCode,
-                        child_channel_code: channel_code
-                    });
-                }
-            } catch (relationshipError) {
-                console.error('创建代理关系失败:', relationshipError);
-                // 代理关系创建失败不影响管理员创建，继续执行
-            }
-        }
-
-        // 刷新新代理的权限
-        try {
-            await AdminModel.refreshAdminPermissions(newAdminId);
-        } catch (permissionError) {
-            console.error('刷新新代理权限失败:', permissionError);
-        }
-
-        // 向上级联刷新所有上级代理的权限
-        if (channel_code) {
-            try {
-                await AdminModel.cascadeRefreshUpwardPermissions(channel_code);
-                console.log(`已完成向上级联刷新权限，新代理渠道: ${channel_code}`);
-            } catch (permissionError) {
-                console.error('向上级联刷新权限失败:', permissionError);
-            }
-        }
-
-        return {
-            success: true,
-            message: '代理创建成功',
-            data: {
-                id: newAdminId,
-                name,
-                channel_code,
-                level
-            }
-        };
-    } catch (e: any) {
-        console.error('创建代理失败:', e);
-        throw createError({
-            status: 500,
-            message: e.message,
-        });
-    }
-}
+// 创建直属下一级代理
+export const createPromoter = async (evt: H3Event) => createDirectPromoter({
+    pool, portal: 'op-admin', actorId: evt.context.adminId, clientIp: evt.context.adminClientIp,
+    body: await readBody(evt), validateChannelCodeFormat, refreshPermissions: AdminModel.cascadeRefreshUpwardPermissions
+});
 
 // 删除代理
 export const deletePromoter = async (evt: H3Event) => {
@@ -3592,97 +3365,37 @@ export const getDailyReportDetails = async (evt: H3Event) => {
         const startDate = query.startDate as string || getPastDate(7);
         const endDate = query.endDate as string || getCurrentDate();
         const channelCode = query.channelCode as string || '';
-        const adminId = query.adminId as string || '';
         const gameId = query.gameId as string || '';
+        const splitSteam = query.splitSteam === '1';
+        const adminId = Number(getHeader(evt, 'authorization'));
+        const admin = adminId ? await AdminModel.getAdminWithPermissions(adminId) : null;
+        if (!admin || Number(admin.is_active) !== 1) return { success: false, message: '无法验证管理员身份' };
 
-        // 获取当前用户权限信息
-        let currentUserInfo: { level: number, allowed_channel_codes: string[], allowed_game_ids: number[] } = {
-            level: 0,
-            allowed_channel_codes: [],
-            allowed_game_ids: []
-        };
-
-        if (adminId) {
-            try {
-                const adminResult = await AdminModel.getAdminWithPermissions(parseInt(adminId));
-                if (adminResult) {
-                    currentUserInfo = {
-                        level: adminResult.level,
-                        allowed_channel_codes: adminResult.allowed_channel_codes || [],
-                        allowed_game_ids: adminResult.allowed_game_ids || []
-                    };
-                }
-            } catch (error: any) {
-                console.error('获取管理员信息失败:', error);
-            }
-        }
-
-        // 确定要使用的权限（用于数据过滤）
-        let allowedChannels: string[] = [];
-        let allowedGameIds: number[] = [];
-
+        let channelCodes: string[] | undefined = admin.level === 0 ? undefined : admin.allowed_channel_codes || [];
         if (channelCode) {
-            // 用户选择了具体渠道
-            allowedChannels = [channelCode];
-        } else {
-            // 没有选择具体渠道
-            if (currentUserInfo.level === 0) {
-                // 超级管理员：不过滤，查看全部数据
-                allowedChannels = [];
-            } else {
-                // 普通代理：使用自己的权限
-                allowedChannels = currentUserInfo.allowed_channel_codes;
-            }
+            if (channelCodes && !channelCodes.includes(channelCode)) return { success: false, message: '无权限查看该渠道' };
+            channelCodes = [channelCode];
         }
 
-        // 游戏权限处理
-        let gameCodeFilter = '';
-        if (gameId) {
-            // 检查权限
-            if (currentUserInfo.level > 0 && currentUserInfo.allowed_game_ids.length > 0 &&
-                !currentUserInfo.allowed_game_ids.includes(parseInt(gameId))) {
-                return {
-                    success: false,
-                    message: '无权限查看该游戏数据'
-                };
-            }
-
-            // 获取游戏代码
-            const gameResult = await sql({
-                query: "SELECT game_code FROM Games WHERE id = ?",
-                values: [parseInt(gameId)]
-            }) as any;
-
-            if (gameResult.length > 0) {
-                gameCodeFilter = gameResult[0].game_code;
-            }
+        let gameCodes: string[] | undefined;
+        const gameIds = gameId ? [Number(gameId)] : admin.level === 0 ? undefined : admin.allowed_game_ids || [];
+        if (gameId && admin.level !== 0 && !admin.allowed_game_ids?.includes(Number(gameId))) {
+            return { success: false, message: '无权限查看该游戏数据' };
+        }
+        if (gameIds) {
+            const games = gameIds.length ? await sql({
+                query: `SELECT game_code FROM Games WHERE id IN (${gameIds.map(() => '?').join(',')})`,
+                values: gameIds
+            }) as { game_code: string }[] : [];
+            gameCodes = games.map(game => game.game_code);
         }
 
-        // 构建查询条件
-        let conditions = ['ds.stat_date BETWEEN ? AND ?'];
-        let values = [startDate, endDate];
-
-        // 渠道过滤
-        if (allowedChannels.length > 0) {
-            conditions.push(`ds.channel_code IN (${allowedChannels.map(() => '?').join(',')})`);
-            values.push(...allowedChannels);
-        }
-
-        // 游戏过滤
-        if (gameCodeFilter) {
-            conditions.push('ds.game_code = ?');
-            values.push(gameCodeFilter);
-        } else if (currentUserInfo.level > 0 && currentUserInfo.allowed_game_ids.length > 0) {
-            // 代理用户需要过滤游戏权限
-            const gameCodesResult = await sql({
-                query: `SELECT game_code FROM Games WHERE id IN (${currentUserInfo.allowed_game_ids.map(() => '?').join(',')})`,
-                values: currentUserInfo.allowed_game_ids
-            }) as any;
-
-            if (gameCodesResult.length > 0) {
-                const gameCodes = gameCodesResult.map((g: any) => g.game_code);
-                conditions.push(`ds.game_code IN (${gameCodes.map(() => '?').join(',')})`);
-                values.push(...gameCodes);
+        const conditions = ['ds.stat_date BETWEEN ? AND ?'];
+        const values = [startDate, endDate];
+        for (const [column, codes] of [['channel_code', channelCodes], ['game_code', gameCodes]] as const) {
+            if (codes) {
+                conditions.push(codes.length ? `ds.${column} IN (${codes.map(() => '?').join(',')})` : '1 = 0');
+                values.push(...codes);
             }
         }
 
@@ -3721,37 +3434,48 @@ export const getDailyReportDetails = async (evt: H3Event) => {
             ORDER BY ds.stat_date DESC
         `;
 
-        const dailyStatsResult = await sql({
-            query: dailyStatsQuery,
-            values
-        }) as any;
-
-        // 格式化结果
-        const dailyStats = dailyStatsResult.map((row: any) => ({
-            date: formatDateToString(row.date),
-            activeUsers: Number(row.activeUsers) || 0,
-            registerUsers: Number(row.registerUsers) || 0,
-            validRegisterUsers: Number(row.validRegisterUsers) || 0,
-            newUsers: Number(row.newUsers) || 0,
-            yesterdayRetention: Number(row.yesterdayRetention).toFixed(1),
-            payUsers: Number(row.payUsers) || 0,
-            newPayUsers: Number(row.newPayUsers) || 0,
-            rechargeTimes: Number(row.rechargeTimes) || 0,
-            highValueUsers: Number(row.highValueUsers) || 0,
-            consumeAmount: Number(row.consumeAmount).toFixed(2),
-            realRechargeAmount: Number(row.realRechargeAmount).toFixed(2),
-            newUserRecharge: Number(row.newUserRecharge).toFixed(2),
-            payRate: Number(row.payRate).toFixed(1),
-            newPayRate: Number(row.newPayRate).toFixed(1),
-            activeArpu: Number(row.activeArpu).toFixed(2),
-            payArpu: Number(row.payArpu).toFixed(2),
-            newArpu: Number(row.newArpu).toFixed(2),
-            newPayArpu: Number(row.newPayArpu).toFixed(2),
-            ltv2: Number(row.ltv2).toFixed(2),
-            ltv3: Number(row.ltv3).toFixed(2),
-            ltv5: Number(row.ltv5).toFixed(2),
-            ltv7: Number(row.ltv7).toFixed(2)
-        }));
+        const [statsRows, payments] = await Promise.all([
+            sql({ query: dailyStatsQuery, values }) as Promise<any[]>,
+            splitSteam ? readReportPaymentAmounts(sql, {
+                startDate, endDate, channelCodes, gameCodes
+            }) : undefined
+        ]);
+        const byDate = new Map(statsRows.map(row => [formatDateToString(row.date), row]));
+        // Today's payments may arrive before the daily stats job writes a row.
+        for (const date of payments?.keys() ?? []) {
+            if (!byDate.has(date)) byDate.set(date, {});
+        }
+        const dailyStats = [...byDate.keys()].sort().reverse().map(date => {
+            const row = byDate.get(date);
+            const amount = payments?.get(date);
+            return {
+                date,
+                ...(!row.date ? { statsPending: true } : {}),
+                activeUsers: Number(row.activeUsers) || 0,
+                registerUsers: Number(row.registerUsers) || 0,
+                validRegisterUsers: Number(row.validRegisterUsers) || 0,
+                newUsers: Number(row.newUsers) || 0,
+                yesterdayRetention: Number(row.yesterdayRetention ?? 0).toFixed(1),
+                payUsers: Number(row.payUsers) || 0,
+                newPayUsers: Number(row.newPayUsers) || 0,
+                rechargeTimes: Number(row.rechargeTimes) || 0,
+                highValueUsers: Number(row.highValueUsers) || 0,
+                consumeAmount: Number(row.consumeAmount ?? 0).toFixed(2),
+                realRechargeAmount: Number(payments ? amount?.cashAmount ?? 0 : row.realRechargeAmount).toFixed(2),
+                ...(payments ? { steamRechargeAmount: (amount?.steamAmount ?? 0).toFixed(2) } : {}),
+                newUserRecharge: Number(row.newUserRecharge ?? 0).toFixed(2),
+                payRate: Number(row.payRate ?? 0).toFixed(1),
+                newPayRate: Number(row.newPayRate ?? 0).toFixed(1),
+                activeArpu: Number(row.activeArpu ?? 0).toFixed(2),
+                payArpu: Number(row.payArpu ?? 0).toFixed(2),
+                newArpu: Number(row.newArpu ?? 0).toFixed(2),
+                newPayArpu: Number(row.newPayArpu ?? 0).toFixed(2),
+                ltv2: Number(row.ltv2 ?? 0).toFixed(2),
+                ltv3: Number(row.ltv3 ?? 0).toFixed(2),
+                ltv5: Number(row.ltv5 ?? 0).toFixed(2),
+                ltv7: Number(row.ltv7 ?? 0).toFixed(2)
+            };
+        });
 
         return {
             success: true,
@@ -4380,148 +4104,29 @@ export const getLTVTrendData = async (evt: H3Event) => {
 // 获取渠道数据
 // ==================== 平台币相关API ====================
 
-// 代理间转账
+// 操作者 ID 只来自中间件验证的会话，旧客户端的渠道字段只用于核对。
 export const adminTransferPlatformCoins = async (evt: H3Event) => {
-    try {
-        const body = await readBody(evt);
-        const { from_channel_code, to_channel_code, amount, remark, operator_channel_code } = body;
+    const body = await readBody(evt) ?? {};
+    const actor = { adminId: evt.context.adminId, claimedChannel: body.from_channel_code, claimedOperator: body.operator_channel_code };
+    const result = await PlatformCoinsModel.transferBetweenAdmins(actor, body.to_channel_code, body.amount, body.remark || '');
+    return { success: true, message: result.message, data: result };
+};
 
-        if (!from_channel_code || !to_channel_code || !amount) {
-            throw createError({
-                status: 400,
-                message: '缺少必要参数',
-            });
-        }
-
-        if (amount === 0) {
-            throw createError({
-                status: 400,
-                message: '转账金额不能为0',
-            });
-        }
-
-        const result = await PlatformCoinsModel.transferBetweenAdmins(
-            from_channel_code,
-            to_channel_code,
-            parseFloat(amount),
-            remark || '',
-            operator_channel_code || ''
-        );
-
-        return {
-            success: true,
-            message: result.message,
-            data: result
-        };
-    } catch (e: any) {
-        console.error('代理间转账失败:', e);
-        throw createError({
-            status: 500,
-            message: e.message || '转账失败',
-        });
-    }
-}
-
-// 代理给玩家转账
 export const adminTransferToPlayer = async (evt: H3Event) => {
-    try {
-        const authorizationHeader = getHeader(evt, 'authorization');
-        const token = authorizationHeader ? parseInt(authorizationHeader) : null;
-        if (!token) {
-            throw createError({ statusCode: 401, message: '未提供认证token' });
-        }
-        const currentAdmin = await AdminModel.getAdminWithPermissions(token);
-        if (!currentAdmin || currentAdmin.level > 0) {
-            throw createError({ statusCode: 403, message: '只有超级管理员可以给玩家发放平台币' });
-        }
+    const body = await readBody(evt) ?? {};
+    const userId = typeof body.user_id === 'number' || (typeof body.user_id === 'string' && /^\d+$/.test(body.user_id))
+        ? Number(body.user_id) : NaN;
+    const actor = { adminId: evt.context.adminId, claimedChannel: body.admin_channel_code, claimedOperator: body.operator_channel_code };
+    const result = await PlatformCoinsModel.transferToPlayer(actor, userId, body.amount, body.remark || '');
+    return { success: true, message: result.message, data: result };
+};
 
-        const body = await readBody(evt);
-        const { admin_channel_code, user_id, amount, remark, operator_channel_code } = body;
-
-        if (!admin_channel_code || !user_id || !amount) {
-            throw createError({
-                status: 400,
-                message: '缺少必要参数',
-            });
-        }
-
-        // 验证user_id是否为有效数字
-        const parsedUserId = parseInt(user_id.toString());
-        if (isNaN(parsedUserId) || parsedUserId <= 0) {
-            throw createError({
-                status: 400,
-                message: '用户ID必须是有效的正整数',
-            });
-        }
-
-        if (amount === 0) {
-            throw createError({
-                status: 400,
-                message: '转账金额不能为0',
-            });
-        }
-
-        const result = await PlatformCoinsModel.transferToPlayer(
-            admin_channel_code,
-            parsedUserId.toString(),
-            parseFloat(amount),
-            remark || '',
-            operator_channel_code || ''
-        );
-
-        return {
-            success: true,
-            message: result.message,
-            data: result
-        };
-    } catch (e: any) {
-        console.error('代理给玩家转账失败:', e);
-        throw createError({
-            status: 500,
-            message: e.message || '转账失败',
-        });
-    }
-}
-
-// 管理员分配平台币（现在受余额限制）
-export const allocatePlatformCoins = async (evt: H3Event) => {
-    try {
-        const body = await readBody(evt);
-        const { from_channel_code, to_channel_code, amount, remark, operator_channel_code } = body;
-
-        if (!from_channel_code || !to_channel_code || !amount) {
-            throw createError({
-                status: 400,
-                message: '缺少必要参数',
-            });
-        }
-
-        if (amount <= 0) {
-            throw createError({
-                status: 400,
-                message: '分配金额必须大于0',
-            });
-        }
-
-        const result = await PlatformCoinsModel.allocatePlatformCoins(
-            from_channel_code,
-            to_channel_code,
-            parseFloat(amount),
-            remark || '',
-            operator_channel_code || ''
-        );
-
-        return {
-            success: true,
-            message: result.message,
-            data: result
-        };
-    } catch (e: any) {
-        console.error('分配平台币失败:', e);
-        throw createError({
-            status: 500,
-            message: e.message || '分配失败',
-        });
+async function requireFundReadAccess(evt: H3Event, channel: string) {
+    const actorId = evt.context.adminId;
+    if (!Number.isSafeInteger(actorId) || actorId < 1) throw createError({ statusCode: 401, message: '缺少管理会话' });
+    const actor = await AdminModel.getAdminWithPermissions(actorId);
+    if (!actor || Number(actor.is_active) !== 1 || (actor.level !== 0 && actor.channel_code !== channel)) {
+        throw createError({ statusCode: 403, message: '无权读取此渠道的平台币记录' });
     }
 }
 
@@ -4542,6 +4147,7 @@ export const getAdminPlatformCoinTransactions = async (evt: H3Event) => {
         const parsedPage = Math.max(1, parseInt(page.toString()) || 1);
         const parsedPageSize = Math.max(1, Math.min(100, parseInt(page_size.toString()) || 20));
 
+        await requireFundReadAccess(evt, channel_code);
         const result = await PlatformCoinsModel.getAdminTransactions(
             channel_code,
             parsedPage,
@@ -4553,6 +4159,7 @@ export const getAdminPlatformCoinTransactions = async (evt: H3Event) => {
             data: result
         };
     } catch (e: any) {
+        if (e.statusCode) throw e;
         console.error('获取代理转账记录失败:', e);
         throw createError({
             status: 500,
@@ -4582,6 +4189,7 @@ export const getAdminToPlayerTransactions = async (evt: H3Event) => {
         if (start_date) filters.startDate = String(start_date);
         if (end_date) filters.endDate = String(end_date);
 
+        await requireFundReadAccess(evt, channel_code);
         const result = await PlatformCoinsModel.getAdminToPlayerTransactions(
             channel_code,
             parsedPage,
@@ -4594,6 +4202,7 @@ export const getAdminToPlayerTransactions = async (evt: H3Event) => {
             data: result
         };
     } catch (e: any) {
+        if (e.statusCode) throw e;
         console.error('获取代理给玩家转账记录失败:', e);
         throw createError({
             status: 500,
@@ -4615,6 +4224,7 @@ export const getAdminPlatformCoinBalance = async (evt: H3Event) => {
             });
         }
 
+        await requireFundReadAccess(evt, channel_code);
         const result = await PlatformCoinsModel.getAdminBalance(channel_code);
 
         return {
@@ -4622,6 +4232,7 @@ export const getAdminPlatformCoinBalance = async (evt: H3Event) => {
             data: result
         };
     } catch (e: any) {
+        if (e.statusCode) throw e;
         console.error('获取代理余额失败:', e);
         throw createError({
             status: 500,
@@ -4735,158 +4346,122 @@ export const checkUserChannel = async (evt: H3Event) => {
 export const getChannelData = async (evt: H3Event) => {
     try {
         const query = getQuery(evt);
-        const {
-            startDate,
-            endDate,
-            channelCode,
-            gameId,
-            adminId,
-            page = 1,
-            pageSize = 20
-        } = query;
-
-        // 参数验证
-        if (!startDate || !endDate) {
-            throw createError({
-                status: 400,
-                message: '开始日期和结束日期为必填项',
-            });
+        const { startDate, endDate, channelCode, gameId, page = 1, pageSize = 20 } = query;
+        if (typeof startDate !== 'string' || typeof endDate !== 'string'
+            || !/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)
+            || startDate > endDate) {
+            throw createError({ statusCode: 400, message: '请输入有效的开始日期和结束日期' });
         }
 
-        // 分页参数
-        const currentPage = parseInt(page as string) || 1;
-        const limit = parseInt(pageSize as string) || 20;
+        const adminId = Number(getHeader(evt, 'authorization'));
+        if (!Number.isSafeInteger(adminId) || adminId <= 0) {
+            throw createError({ statusCode: 401, message: '未提供有效的管理员会话' });
+        }
+        const admin = await AdminModel.getAdminWithPermissions(adminId);
+        if (!admin || Number(admin.is_active) !== 1) {
+            throw createError({ statusCode: 403, message: '管理员不存在或已禁用' });
+        }
+
+        let channelCodes: string[] | undefined = admin.level === 0 ? undefined : admin.allowed_channel_codes || [];
+        if (channelCode) {
+            const selectedChannel = String(channelCode);
+            const AgentRelationships = await import('../model/agentRelationships');
+            const childChannels = await AgentRelationships.getAllChildChannelCodes(selectedChannel);
+            const selectedChannels = [...new Set([selectedChannel, ...childChannels])];
+            channelCodes = channelCodes === undefined
+                ? selectedChannels
+                : selectedChannels.filter(code => channelCodes!.includes(code));
+        }
+
+        let gameCodes: string[] | undefined;
+        if (admin.level !== 0) {
+            const allowedGameIds = admin.allowed_game_ids || [];
+            const games = allowedGameIds.length ? await AdminModel.getAllGames() : [];
+            gameCodes = games.filter(game => allowedGameIds.includes(game.id)).map(game => game.game_code);
+        }
+        if (gameId) {
+            const selectedGameCode = String(gameId);
+            gameCodes = gameCodes === undefined ? [selectedGameCode] : gameCodes.filter(code => code === selectedGameCode);
+        }
+
+        const currentPage = Math.max(1, parseInt(String(page)) || 1);
+        const limit = Math.max(1, parseInt(String(pageSize)) || 20);
         const offset = (currentPage - 1) * limit;
+        const conditions = ['stat_date BETWEEN ? AND ?'];
+        const params: any[] = [startDate, endDate];
 
-        // 获取管理员权限信息
-        let adminPermissions = null;
-        let allowedChannels: string[] = [];
-
-        if (adminId) {
-            adminPermissions = await AdminModel.getAdminWithPermissions(parseInt(adminId as string));
-
-            if (adminPermissions) {
-                if (adminPermissions.level === 0) {
-                    // 超级管理员，无限制
-                    allowedChannels = [];
-                } else {
-                    // 普通管理员
-                    allowedChannels = adminPermissions.allowed_channel_codes || [];
-                }
+        for (const [column, codes] of [['channel_code', channelCodes], ['game_code', gameCodes]] as const) {
+            if (codes === undefined) continue;
+            if (codes.length === 0) {
+                conditions.push('1 = 0');
+            } else {
+                conditions.push(`${column} IN (${codes.map(() => '?').join(',')})`);
+                params.push(...codes);
             }
         }
 
-        // 构建查询条件
-        let conditions = ['stat_date BETWEEN ? AND ?'];
-        let params = [startDate, endDate];
-
-        // 渠道过滤
-        if (channelCode) {
-            // 用户选择了具体渠道，查询该渠道及其所有下级渠道的数据
-            const AgentRelationships = await import('../model/agentRelationships');
-            const childChannels = await AgentRelationships.getAllChildChannelCodes(channelCode.toString());
-            const targetChannels = [channelCode.toString(), ...childChannels];
-
-            const channelPlaceholders = targetChannels.map(() => '?').join(',');
-            conditions.push(`channel_code IN (${channelPlaceholders})`);
-            params.push(...targetChannels);
-
-            console.log('[渠道数据查询] 选择了具体渠道:', {
-                selectedChannel: channelCode,
-                allChannels: targetChannels
-            });
-        } else if (allowedChannels.length > 0) {
-            // 没选择具体渠道，使用管理员权限范围
-            const channelPlaceholders = allowedChannels.map(() => '?').join(',');
-            conditions.push(`channel_code IN (${channelPlaceholders})`);
-            params.push(...allowedChannels);
-
-            console.log('[渠道数据查询] 使用管理员权限:', {
-                allowedChannels
-            });
-        } else {
-            // 超级管理员，不限制渠道
-            console.log('[渠道数据查询] 超级管理员，不限制渠道');
-        }
-
-        // 游戏过滤
-        if (gameId) {
-            conditions.push('game_code = ?');
-            params.push(gameId.toString());
-        }
-
-        // 从DailyStats表读取数据并按日期分组汇总
-        const dataQuery = `
-            SELECT 
-                stat_date,
-                SUM(register_users) as register_users,
-                SUM(valid_register_users) as valid_register_users,
-                SUM(character_count) as character_count,
-                SUM(high_value_users_200) as high_value_users_200,
-                SUM(recharge_times) as recharge_times,
-                SUM(recharge_users) as recharge_users,
-                SUM(real_recharge_amount) as real_recharge_amount,
-                SUM(high_value_recharge_amount) as high_value_recharge_amount
-            FROM DailyStats
-            WHERE ${conditions.join(' AND ')}
-            GROUP BY stat_date
-            ORDER BY stat_date DESC
-            LIMIT ? OFFSET ?
-        `;
-
-        // 计算总数 - 按日期分组后的记录数
-        const countQuery = `
-            SELECT COUNT(DISTINCT stat_date) as total
-            FROM DailyStats
-            WHERE ${conditions.join(' AND ')}
-        `;
-
-        // 执行查询
-        const [dataResult, countResult] = await Promise.all([
+        const [dataResult, paymentAmounts] = await Promise.all([
             sql({
-                query: dataQuery,
-                values: [...params, limit, offset]
+                query: `SELECT stat_date,
+                            SUM(register_users) AS register_users,
+                            SUM(valid_register_users) AS valid_register_users,
+                            SUM(character_count) AS character_count,
+                            SUM(high_value_users_200) AS high_value_users_200,
+                            SUM(recharge_times) AS recharge_times,
+                            SUM(recharge_users) AS recharge_users,
+                            SUM(high_value_recharge_amount) AS high_value_recharge_amount
+                        FROM DailyStats WHERE ${conditions.join(' AND ')}
+                        GROUP BY stat_date ORDER BY stat_date DESC`,
+                values: params,
             }),
-            sql({
-                query: countQuery,
-                values: params
-            })
+            readReportPaymentAmounts(sql, { startDate, endDate, channelCodes, gameCodes }),
         ]);
 
-        // 格式化渠道数据，修复时区问题
-        const channelData = (dataResult as any[]).map(row => ({
-            stat_date: formatDateToString(row.stat_date),
-            register_users: row.register_users || 0,
-            valid_register_users: row.valid_register_users || 0,
-            character_count: row.character_count || 0,
-            high_value_users_200: row.high_value_users_200 || 0,
-            recharge_times: row.recharge_times || 0,
-            recharge_users: row.recharge_users || 0,
-            real_recharge_amount: parseFloat(row.real_recharge_amount || '0'),
-            high_value_recharge_amount: parseFloat(row.high_value_recharge_amount || '0')
-        }));
-
-        const total = ((countResult as any[])?.[0]?.total) || 0;
-
+        const dates = new Map<string, any>();
+        for (const row of dataResult as any[]) {
+            const date = formatDateToString(row.stat_date);
+            dates.set(date, {
+                stat_date: date,
+                statistics_pending: false,
+                register_users: Number(row.register_users) || 0,
+                valid_register_users: Number(row.valid_register_users) || 0,
+                character_count: Number(row.character_count) || 0,
+                high_value_users_200: Number(row.high_value_users_200) || 0,
+                recharge_times: Number(row.recharge_times) || 0,
+                recharge_users: Number(row.recharge_users) || 0,
+                high_value_recharge_amount: Number(row.high_value_recharge_amount) || 0,
+                real_recharge_amount: 0,
+                steam_recharge_amount: 0,
+            });
+        }
+        for (const [date, amounts] of paymentAmounts) {
+            const row = dates.get(date) || {
+                stat_date: date, statistics_pending: true, register_users: null, valid_register_users: null, character_count: null,
+                high_value_users_200: null, recharge_times: null, recharge_users: null, high_value_recharge_amount: null,
+            };
+            dates.set(date, { ...row, real_recharge_amount: amounts.cashAmount, steam_recharge_amount: amounts.steamAmount });
+        }
+        const rows = [...dates.values()].sort((a, b) => b.stat_date.localeCompare(a.stat_date));
+        const statisticsPending = rows.some(row => row.statistics_pending);
+        const summary = {
+            statisticsPending,
+            totalRegisterUsers: statisticsPending ? null : rows.reduce((sum, row) => sum + row.register_users, 0),
+            totalValidRegisterUsers: statisticsPending ? null : rows.reduce((sum, row) => sum + row.valid_register_users, 0),
+            totalHighValueUsers: statisticsPending ? null : rows.reduce((sum, row) => sum + row.high_value_users_200, 0),
+            totalRechargeAmount: rows.reduce((sum, row) => sum + row.real_recharge_amount, 0).toFixed(2),
+            totalSteamRechargeAmount: rows.reduce((sum, row) => sum + row.steam_recharge_amount, 0).toFixed(2),
+        };
         return {
             success: true,
             data: {
-                list: channelData,
-                pagination: {
-                    page: currentPage,
-                    pageSize: limit,
-                    total: total,
-                    totalPages: Math.ceil(total / limit)
-                }
-            }
+                list: rows.slice(offset, offset + limit),
+                summary,
+                pagination: { page: currentPage, pageSize: limit, total: rows.length, totalPages: Math.ceil(rows.length / limit) },
+            },
         };
-
-    } catch (e: any) {
-        console.error('获取渠道数据失败:', e);
-        throw createError({
-            status: 500,
-            message: e.message || '获取渠道数据失败',
-        });
+    } catch (error: any) {
+        console.error('获取渠道数据失败:', error);
+        throw createError({ statusCode: error.statusCode || 500, message: error.message || '获取渠道数据失败' });
     }
 }
 

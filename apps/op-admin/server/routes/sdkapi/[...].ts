@@ -393,11 +393,6 @@ router.post('/user/reg', withSignAndLogging(UserCtrl.updateSubUserWuid, 'SDK 在
  */
 router.post('/user/register', withSignAndLogging(UserCtrl.register, 'SDK 用户注册接口'));
 
-/**
- * 封号/解封用户接口
- * @route POST /sdkapi/user/ban
- */
-router.post('/user/ban', withSignAndLogging(UserCtrl.banUser, 'SDK 封号/解封用户接口'));
 
 /**
  * 根据第三方用户ID获取用户信息

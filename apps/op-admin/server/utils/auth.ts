@@ -114,16 +114,6 @@ const generateTotpAtCounter = (secret: string, counter: number): string => {
     return String(codeInt % mod).padStart(TOTP_DIGITS, '0');
 };
 
-// ============ 安全改进: 移除硬编码，强制使用环境变量 ============
-// 管理员会话签名/验证
-const getAdminSecret = (): string => {
-    const secret = process.env.ADMIN_SESSION_SECRET!;
-    if (!secret) {
-        throw new Error('ADMIN_SESSION_SECRET 环境变量未配置');
-    }
-    return secret;
-}
-
 /**
  * 生成 Google 2FA 密钥和二维码
  * @param adminName 管理员名称
@@ -165,31 +155,3 @@ export const verify2FAToken = (token: string, secret: string): boolean => {
         return false;
     }
 };
-
-export const signAdminSession = (adminId: number | string, maxAgeSeconds: number = 4 * 60 * 60): string => {
-    const id = String(adminId);
-    const iat = Math.floor(Date.now() / 1000);
-    const exp = iat + maxAgeSeconds;
-    const base = `${id}.${iat}.${exp}`;
-    const h = crypto.createHmac('sha256', getAdminSecret()).update(base).digest('hex');
-    return `${base}.${h}`;
-}
-
-export const verifyAdminSession = (value: string | undefined | null): { ok: boolean, adminId?: number } => {
-    try {
-        const v = String(value || '');
-        const parts = v.split('.');
-        if (parts.length !== 4) return { ok: false };
-        const [idStr, iatStr, expStr, sig] = parts;
-        const base = `${idStr}.${iatStr}.${expStr}`;
-        const expect = crypto.createHmac('sha256', getAdminSecret()).update(base).digest('hex');
-        if (!crypto.timingSafeEqual(Buffer.from(expect), Buffer.from(sig))) return { ok: false };
-        const now = Math.floor(Date.now() / 1000);
-        if (now > parseInt(expStr)) return { ok: false };
-        const adminId = parseInt(idStr);
-        if (isNaN(adminId) || adminId <= 0) return { ok: false };
-        return { ok: true, adminId };
-    } catch {
-        return { ok: false };
-    }
-}

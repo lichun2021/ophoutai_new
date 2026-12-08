@@ -639,10 +639,10 @@ export const updatePlayerCard = async (evt: H3Event) => {
 
         // 终身卡永久有效，忽略传入的到期日期，始终为 NULL；月卡必须指定到期日期
         let expireDate: string | null = null;
-        if (card.card_type === 'monthly') {
+        if (card.card_type !== 'lifetime') {
             const rawExpire = body?.expire_date;
             if (!rawExpire || !dateRegex.test(rawExpire)) {
-                throw createError({ statusCode: 400, message: '月卡需要指定到期日期 expire_date' });
+                throw createError({ statusCode: 400, message: '限时卡需要指定到期日期 expire_date' });
             }
             if (rawExpire < startDate) {
                 throw createError({ statusCode: 400, message: '到期日期不能早于开始日期' });
@@ -659,7 +659,7 @@ export const updatePlayerCard = async (evt: H3Event) => {
 
         return {
             success: true,
-            message: '月卡信息已更新',
+            message: '权益卡信息已更新',
             data: {
                 card_id: cardId,
                 daily_coins: dailyCoins,
@@ -702,7 +702,7 @@ export const deactivatePlayerCard = async (evt: H3Event) => {
 
         console.log(`[Player Cards] 管理员停用月卡 card_id=${cardId}，user_id=${userId}`);
 
-        return { success: true, message: '月卡已停用' };
+        return { success: true, message: '权益卡已停用' };
     } catch (error: any) {
         console.error('[Player Cards] 停用失败:', error);
         throw error;

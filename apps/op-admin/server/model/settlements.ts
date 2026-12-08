@@ -1,4 +1,7 @@
-import {sql} from '../db';
+import { createError } from 'h3';
+import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
+import { sql } from '../db';
+import { toPaymentMinorUnits } from '@quantum/shared/server/utils/giftPaymentAmount';
 
 export type Settlement = {
     id?: number;
@@ -175,10 +178,10 @@ export const getTotalAmountByStatus = async (status: number, admin_id?: number) 
     }
 };
 
-export const insert = async (settlementData: Omit<Settlement, 'id' | 'created_at' | 'updated_at'>) => {
-    const result = await sql({
-        query: 'INSERT INTO Settlements (admin_id, admin_name, admin_level, total_amount, divide_rate, settlement_amount, status, settlement_date, remark, u_address, settlement_method, channel_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        values: [
+export const insert = async (settlementData: Omit<Settlement, 'id' | 'created_at' | 'updated_at'>, connection: PoolConnection) => {
+    const [result] = await connection.execute(
+        'INSERT INTO Settlements (admin_id, admin_name, admin_level, total_amount, divide_rate, settlement_amount, status, settlement_date, remark, u_address, settlement_method, channel_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [
             settlementData.admin_id,
             settlementData.admin_name,
             settlementData.admin_level,
@@ -192,7 +195,7 @@ export const insert = async (settlementData: Omit<Settlement, 'id' | 'created_at
             settlementData.settlement_method || 'U',
             settlementData.channel_code || '',
         ],
-    });
+    );
     return result;
 };
 
@@ -285,262 +288,121 @@ export const removeByAdminId = async (admin_id: number) => {
     });
 };
 
-// 获取代理相关的结算记录（自己的和下级的）
-export const getAdminRelatedSettlements = async (adminId: number, page: number = 1, pageSize: number = 20) => {
-    try {
-        const AdminModel = await import('./admin');
-        const admin = await AdminModel.getAdminWithPermissions(adminId);
-        
-        if (!admin || !admin.channel_code) {
-            return {
-                data: [],
-                total: 0,
-                page,
-                pageSize
-            };
-        }
-        
-        const offset = (page - 1) * pageSize;
-        const allowedChannels = admin.allowed_channel_codes || [];
-        
-        // 构建查询条件：自己的 + 下级的
-        const channelCodes = [admin.channel_code, ...allowedChannels.filter(c => c !== admin.channel_code)];
-        
-        if (channelCodes.length === 0) {
-            return {
-                data: [],
-                total: 0,
-                page,
-                pageSize
-            };
-        }
-        
-        const placeholders = channelCodes.map(() => '?').join(',');
-        
-        // 查询结算记录，并标记是否为自己的记录
-        const settlements = await sql({
-            query: `SELECT s.*, 
-                           CASE WHEN s.channel_code = ? THEN 1 ELSE 0 END as is_own
-                   FROM Settlements s
-                   WHERE s.channel_code IN (${placeholders})
-                   ORDER BY s.created_at DESC 
-                   LIMIT ? OFFSET ?`,
-            values: [admin.channel_code, ...channelCodes, pageSize, offset]
-        });
-        
-        // 获取总数
-        const countResult = await sql({
-            query: `SELECT COUNT(*) as total FROM Settlements 
-                   WHERE channel_code IN (${placeholders})`,
-            values: channelCodes
-        }) as any[];
-        
-        return {
-            data: settlements,
-            total: countResult[0].total,
-            page,
-            pageSize
-        };
-    } catch (error) {
-        console.error('获取代理相关结算记录失败:', error);
-        return {
-            data: [],
-            total: 0,
-            page,
-            pageSize
-        };
-    }
-};
+export interface SettlementActor extends RowDataPacket {
+    id: number;
+    level: number;
+    name: string;
+    channel_code: string | null;
+    divide_rate: number;
+    u_address: string | null;
+    is_active: number;
+}
 
-// 获取下级代理的结算申请（用于结算管理）
-export const getChildAdminSettlements = async (
-    adminId: number, 
-    page: number = 1, 
-    pageSize: number = 20, 
-    selectedAgent?: string | null, 
-    status?: number | null
-) => {
-    try {
-        const AdminModel = await import('./admin');
-        const admin = await AdminModel.getAdminWithPermissions(adminId);
-        
-        if (!admin || !admin.channel_code) {
-            return {
-                data: [],
-                total: 0,
-                page,
-                pageSize
-            };
-        }
-        
-        const offset = (page - 1) * pageSize;
-        const allowedChannels = admin.allowed_channel_codes || [];
-        
-        // 只获取下级代理的申请（排除自己）
-        let childChannels = allowedChannels.filter(c => c !== admin.channel_code);
-        
-        // 如果指定了特定代理，只查询该代理
-        if (selectedAgent && selectedAgent !== '') {
-            childChannels = [selectedAgent];
-        }
-        
-        if (childChannels.length === 0) {
-            return {
-                data: [],
-                total: 0,
-                page,
-                pageSize
-            };
-        }
-        
-        const placeholders = childChannels.map(() => '?').join(',');
-        
-        // 构建查询条件
-        let whereClause = `s.channel_code IN (${placeholders})`;
-        const queryValues: (string | number)[] = [...childChannels];
-        
-        // 添加状态筛选
-        if (status !== null && status !== undefined) {
-            whereClause += ' AND s.status = ?';
-            queryValues.push(status);
-        }
-        
-        // 查询下级代理的结算申请
-        const settlements = await sql({
-            query: `SELECT s.*
-                   FROM Settlements s
-                   WHERE ${whereClause}
-                   ORDER BY s.status ASC, s.created_at DESC
-                   LIMIT ? OFFSET ?`,
-            values: [...queryValues, pageSize, offset]
-        });
-        
-        // 获取总数
-        const countResult = await sql({
-            query: `SELECT COUNT(*) as total FROM Settlements s
-                   WHERE ${whereClause}`,
-            values: queryValues
-        }) as any[];
-        
-        return {
-            data: settlements,
-            total: countResult[0].total,
-            page,
-            pageSize
-        };
-    } catch (error) {
-        console.error('获取下级结算申请失败:', error);
-        return {
-            data: [],
-            total: 0,
-            page,
-            pageSize
-        };
-    }
-};
+export async function getSettlementActor(db: PoolConnection, id: number, lock: boolean) {
+    const [rows] = await db.execute<SettlementActor[]>(
+        `SELECT id, level, name, channel_code, divide_rate, u_address, is_active FROM Admins
+         WHERE id = ?${lock ? ' FOR UPDATE' : ''}`, [id]
+    );
+    return rows[0];
+}
 
-// 计算代理可提现金额
-export const calculateWithdrawableAmount = async (adminId: number) => {
-    try {
-        // 获取代理信息
-        const AdminModel = await import('./admin');
-        const admin = await AdminModel.getAdminWithPermissions(adminId);
-        
-        if (!admin || !admin.channel_code || !admin.divide_rate) {
-            return {
-                success: false,
-                message: '代理信息不完整',
-                data: {
-                    total_amount: 0,
-                    settled_amount: 0,
-                    available_amount: 0,
-                    own_channel_amount: 0,
-                    child_channels_amount: 0,
-                    withdrawable_amount: 0,
-                    divide_rate: 0
-                }
-            };
-        }
-        
-        const allowedChannels = admin.allowed_channel_codes || [];
-        
-        // 1. 计算自己渠道玩家的真实消费金额（排除平台币支付）
-        const ownChannelResult = await sql({
-            query: `SELECT COALESCE(SUM(pr.amount), 0) as total_amount
-                   FROM PaymentRecords pr
-                   JOIN Users u ON pr.user_id = u.id
-                   WHERE u.channel_code = ? AND pr.payment_status = 3
-                   AND (pr.payment_way NOT LIKE '%平台币%' OR pr.payment_way IS NULL OR pr.payment_way = '')`,
-            values: [admin.channel_code]
-        }) as any[];
-        
-        const ownChannelAmount = parseFloat(ownChannelResult[0]?.total_amount || '0');
-        
-        // 2. 计算所有下级渠道玩家的真实消费金额（排除平台币支付，不扣除下级代理分成）
-        let childChannelsAmount = 0;
-        
-        if (allowedChannels.length > 0) {
-            // 获取所有下级渠道（排除自己）
-            const childChannels = allowedChannels.filter(channel => channel !== admin.channel_code);
-            
-            if (childChannels.length > 0) {
-                const childChannelsResult = await sql({
-                    query: `SELECT COALESCE(SUM(pr.amount), 0) as total_amount
-                           FROM PaymentRecords pr
-                           JOIN Users u ON pr.user_id = u.id
-                           WHERE u.channel_code IN (${childChannels.map(() => '?').join(',')}) 
-                           AND pr.payment_status = 3
-                           AND (pr.payment_way NOT LIKE '%平台币%' OR pr.payment_way IS NULL OR pr.payment_way = '')`,
-                    values: childChannels
-                }) as any[];
-                
-                childChannelsAmount = parseFloat(childChannelsResult[0]?.total_amount || '0');
-            }
-        }
-        
-        // 3. 计算已结算金额（状态为1的结算记录）
-        const settledResult = await sql({
-            query: `SELECT COALESCE(SUM(total_amount), 0) as settled_amount
-                   FROM Settlements 
-                   WHERE admin_id = ? AND status = 1`,
-            values: [adminId]
-        }) as any[];
-        
-        const settledAmount = parseFloat(settledResult[0]?.settled_amount || '0');
-        
-        // 4. 计算可结算流水和可提现金额
-        const totalAmount = ownChannelAmount + childChannelsAmount;
-        const availableAmount = Math.max(0, totalAmount - settledAmount); // 可结算流水
-        const withdrawableAmount = availableAmount * (admin.divide_rate / 100);
-        
-        return {
-            success: true,
-            data: {
-                total_amount: totalAmount,
-                settled_amount: settledAmount,
-                available_amount: availableAmount,
-                own_channel_amount: ownChannelAmount,
-                child_channels_amount: childChannelsAmount,
-                own_channel_commission: ownChannelAmount * (admin.divide_rate / 100),
-                child_channels_commission: childChannelsAmount * (admin.divide_rate / 100),
-                withdrawable_amount: withdrawableAmount,
-                divide_rate: admin.divide_rate
-            }
-        };
-    } catch (error) {
-        console.error('计算可提现金额失败:', error);
-        return {
-            success: false,
-            message: error instanceof Error ? error.message : '计算失败',
-            data: {
-                total_amount: 0,
-                settled_amount: 0,
-                available_amount: 0,
-                own_channel_amount: 0,
-                child_channels_amount: 0,
-                withdrawable_amount: 0,
-                divide_rate: 0
-            }
-        };
+export async function getSettlementBalance(db: PoolConnection, actor: SettlementActor) {
+    // Follow the current channel tree; the cached permission list may predate a reparenting.
+    const [revenue] = await db.execute<RowDataPacket[]>(
+        `WITH RECURSIVE channels(code) AS (
+             SELECT channel_code FROM Admins WHERE id = ? AND channel_code <> ''
+             UNION DISTINCT
+             SELECT r.child_channel_code FROM AgentRelationships r
+             JOIN channels c ON c.code = r.parent_channel_code WHERE ? > 0
+         )
+         SELECT COALESCE(SUM(IF(u.channel_code = ?, p.amount, 0)), 0) own,
+                COALESCE(SUM(IF(u.channel_code <> ?, p.amount, 0)), 0) children
+         FROM channels JOIN Users u ON u.channel_code = channels.code
+         JOIN PaymentRecords p ON p.user_id = u.id
+         WHERE p.payment_status = 3 AND COALESCE(p.payment_way, '') NOT LIKE '%平台币%'`,
+        [actor.id, actor.level, actor.channel_code, actor.channel_code]
+    );
+    const [reserved] = await db.execute<RowDataPacket[]>(
+        `SELECT COALESCE(SUM(IF(status=1,total_amount,0)),0) settled,
+                COALESCE(SUM(IF(status=0,total_amount,0)),0) pending,
+                COUNT(CASE WHEN total_amount < 0 OR settlement_amount < 0 THEN 1 END) invalid_history
+         FROM Settlements WHERE admin_id = ? AND status IN (0,1)`, [actor.id]
+    );
+    if (Number(reserved[0].invalid_history) > 0) {
+        throw createError({ statusCode: 409, message: '历史结算金额异常，需核对后结算' });
     }
-}; 
+    const own = Number(revenue[0].own), children = Number(revenue[0].children);
+    const totalCents = Math.round(own * 100) + Math.round(children * 100);
+    const settled = Number(reserved[0].settled), pending = Number(reserved[0].pending);
+    const availableCents = Math.max(0, totalCents - Math.round(settled * 100) - Math.round(pending * 100));
+    const rate = Number(actor.divide_rate || 0);
+    return {
+        total_amount: totalCents / 100, settled_amount: settled, pending_amount: pending,
+        available_amount: availableCents / 100,
+        own_channel_amount: own, child_channels_amount: children,
+        own_channel_commission: own * rate / 100, child_channels_commission: children * rate / 100,
+        withdrawable_amount: Math.floor(availableCents * rate / 100) / 100, divide_rate: rate,
+    };
+}
+
+// The level-1 agents have no persisted parent edge. Other levels must have a current direct edge.
+const directChild = `subject.level = ? + 1 AND (? = 0 OR EXISTS (
+    SELECT 1 FROM AgentRelationships r WHERE r.parent_channel_code = ? AND r.child_channel_code = subject.channel_code
+))`;
+
+export async function listSettlements(db: PoolConnection, actor: SettlementActor, onlyChildren: boolean,
+    page: number, pageSize: number, channel?: string, status?: number) {
+    const scope = onlyChildren ? directChild : `s.admin_id = ? OR (${directChild})`;
+    const values: (string | number | null)[] = onlyChildren ? [] : [actor.id];
+    values.push(actor.level, actor.level, actor.channel_code);
+    let from = `FROM Settlements s JOIN Admins subject ON subject.id = s.admin_id
+                WHERE (${scope})`;
+    if (channel) { from += ' AND subject.channel_code = ?'; values.push(channel); }
+    if (status !== undefined) { from += ' AND s.status = ?'; values.push(status); }
+    const [rows] = await db.query<RowDataPacket[]>(
+        `SELECT s.*, (s.admin_id = ?) is_own ${from}
+         ORDER BY ${onlyChildren ? 's.status,' : ''} s.created_at DESC, s.id DESC LIMIT ? OFFSET ?`,
+        [actor.id, ...values, pageSize, (page - 1) * pageSize]
+    );
+    const [[count]] = await db.query<RowDataPacket[]>(`SELECT COUNT(*) n ${from}`, values);
+    return { data: rows, total: Number(count.n), page, pageSize };
+}
+
+export async function reviewPendingSettlement(db: PoolConnection, actor: SettlementActor, id: number, status: 1 | 2, remark: string) {
+    const [[row]] = await db.execute<RowDataPacket[]>(
+        `SELECT s.id, s.admin_id, s.status, s.settlement_amount, s.total_amount, s.divide_rate, subject.channel_code
+         FROM Settlements s JOIN Admins subject ON subject.id = s.admin_id
+         WHERE s.id = ? AND s.admin_id <> ? AND ${directChild} FOR UPDATE`,
+        [id, actor.id, actor.level, actor.level, actor.channel_code]
+    );
+    if (!row) throw createError({ statusCode: 403, message: '仅可审核直属下级的申请' });
+    if (actor.level !== 0) {
+        // Hold the live relationship until the status change commits, including during a reparenting.
+        const [edge] = await db.execute<RowDataPacket[]>(
+            'SELECT id FROM AgentRelationships WHERE parent_channel_code=? AND child_channel_code=? LIMIT 1 FOR SHARE',
+            [actor.channel_code, row.channel_code]
+        );
+        if (!edge.length) throw createError({ statusCode: 403, message: '仅可审核直属下级的申请' });
+    }
+    if (row.status !== 0) throw createError({ statusCode: 409, message: '该申请已处理' });
+
+    if (status === 1) {
+        const applicant = await getSettlementActor(db, row.admin_id, true);
+        if (!applicant || !applicant.is_active || ![1, 2].includes(applicant.level)) {
+            throw createError({ statusCode: 403, message: '申请人不可结算' });
+        }
+        // Old pending applications can cover the same turnover; recheck before the final approval.
+        const balance = await getSettlementBalance(db, applicant);
+        const payment = toPaymentMinorUnits(row.settlement_amount);
+        const basis = toPaymentMinorUnits(row.total_amount);
+        const rate = Number(row.divide_rate);
+        if (!basis || !payment || !(rate > 0 && rate <= 100) || payment > Math.floor(basis * rate / 100)
+            || basis > Math.round(balance.total_amount * 100) - Math.round(balance.settled_amount * 100)) {
+            throw createError({ statusCode: 409, message: '申请金额或可结算流水需核对' });
+        }
+    }
+    await db.execute(
+        'UPDATE Settlements SET status=?, remark=?, settlement_date=IF(?=1,NOW(),settlement_date), updated_at=NOW() WHERE id=? AND status=0',
+        [status, remark, status, id]
+    );
+}
