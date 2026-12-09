@@ -25,7 +25,8 @@ export const requireGMPermission = async (event: H3Event) => {
 
 function clientFor(server: GameServerConfig): GmInterClient {
   return new GmInterClient({
-    baseUrl: String(server.webhost || process.env.GM_INTER_BASE_URL || '').trim(),
+    // GameServers.webhost 可能指向旧邮件桥接端口（如 :8888），GM Inter 统一优先使用 GM_INTER_BASE_URL
+    baseUrl: String(process.env.GM_INTER_BASE_URL || server.webhost || '').trim(),
     secret: process.env.GM_INTER_SECRET || '',
     timeoutMs: Number(process.env.GM_TIMEOUT_MS || '10000'),
   });

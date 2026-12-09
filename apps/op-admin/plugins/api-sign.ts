@@ -93,7 +93,9 @@ export default defineNuxtPlugin((nuxtApp) => {
   const signedRequests = new WeakSet<any>();
 
   // 包装 $fetch：把 ts/nonce/sign 附加到 query（通过 options.params）
+  // 禁用 ofetch 默认对 GET 5xx 的自动重试：带一次性 nonce 的请求重试旧 options 会触发 replay_detected 并掩盖真实错误
   const signedFetch = $fetch.create({
+    retry: 0,
     onRequest({ request, options }) {
       // 内部标记：已签名则直接放行
       if (signedRequests.has(options)) {
@@ -211,6 +213,21 @@ export default defineNuxtPlugin((nuxtApp) => {
       (options as any).headers = { ...(options?.headers as any || {}), 'x-signed': '1' } as any;
       (options as any).__api_signed = true;
       signedRequests.add(options);
+    },
+    onResponseError({ options }) {
+      // 若调用方显式指定了 retry > 0，清理上次签名标记，确保重试时重新生成全新 nonce
+      if (Number((options as any)?.retry || 0) > 0) {
+        signedRequests.delete(options);
+        delete (options as any).__api_signed;
+        for (const bag of [(options as any).query, (options as any).params, (options as any).body]) {
+          if (bag && typeof bag === 'object' && !(bag instanceof FormData)) {
+            delete bag.ts;
+            delete bag.nonce;
+            delete bag.sign;
+            delete bag.__signed;
+          }
+        }
+      }
     }
   });
 

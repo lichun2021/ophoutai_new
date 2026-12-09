@@ -267,3 +267,29 @@ test('failed read-only role preflight is definitely unsent, not an ambiguous wri
     assert.equal(local.inter.requests.filter(request => request.path === '/v2/Inter/Message/add_message_list').length, 0);
   } finally { await local.close(); }
 });
+
+test('GM Inter client prefers GM_INTER_BASE_URL over legacy mail bridge server.webhost', async () => {
+  const local = await controllerServer(() => ({ code: 200 }));
+  const prevBaseUrl = process.env.GM_INTER_BASE_URL;
+  const legacyServer = createServer((_req, res) => {
+    res.writeHead(404, { 'Content-Type': 'text/plain' });
+    res.end('Cannot POST /v2/Inter/User/get_one');
+  });
+  try {
+    const legacyUrl = await listen(legacyServer);
+    fixture.server = { server_id: 7, name: '本地区服', webhost: legacyUrl, bname: '', is_active: 1 };
+    process.env.GM_INTER_BASE_URL = local.inter.url;
+    const response = await fetch(`${local.url}/players?server=7&wuid=${A}`, { headers });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.success, true);
+    assert.equal(body.data.length, 1);
+    assert.equal(body.data[0].wuid, A);
+    assert.equal(local.inter.requests.length, 1);
+  } finally {
+    if (prevBaseUrl === undefined) delete process.env.GM_INTER_BASE_URL;
+    else process.env.GM_INTER_BASE_URL = prevBaseUrl;
+    await close(legacyServer);
+    await local.close();
+  }
+});
