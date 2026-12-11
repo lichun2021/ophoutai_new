@@ -45,7 +45,7 @@
           <span>💰</span>
         </div>
         <div class="stat-body">
-          <p class="stat-label">累计充值</p>
+          <p class="stat-label">近3天充值</p>
           <p class="stat-value">¥{{ formatRecharge(stats.totalRecharge) }}</p>
         </div>
       </div>
@@ -54,7 +54,7 @@
           <span>🛒</span>
         </div>
         <div class="stat-body">
-          <p class="stat-label">购买次数</p>
+          <p class="stat-label">近3天购买</p>
           <p class="stat-value">{{ stats.purchaseCount }}<small>次</small></p>
         </div>
       </div>
@@ -64,7 +64,7 @@
     <div class="section-card">
       <div class="section-head">
         <h3 class="section-title">最近订单</h3>
-        <span class="section-hint">近3笔</span>
+        <span class="section-hint">近3天 · 近3笔</span>
       </div>
 
       <div v-if="recentOrders.length > 0" class="order-list">

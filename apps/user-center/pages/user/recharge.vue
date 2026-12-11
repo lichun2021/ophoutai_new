@@ -5,14 +5,14 @@
       <div class="stat-card">
         <div class="stat-icon" style="background: linear-gradient(135deg,var(--primary),var(--primary-container))">💰</div>
         <div>
-          <p class="stat-label">累计充值</p>
+          <p class="stat-label">近3天充值</p>
           <p class="stat-value">¥{{ formatBalance(totalRecharge) }}</p>
         </div>
       </div>
       <div class="stat-card">
         <div class="stat-icon" style="background: linear-gradient(135deg,var(--secondary-dim),var(--secondary))">📊</div>
         <div>
-          <p class="stat-label">充值次数</p>
+          <p class="stat-label">近3天充值次数</p>
           <p class="stat-value">{{ rechargeCount }}<small>次</small></p>
         </div>
       </div>
@@ -29,9 +29,10 @@
       <div class="filter-group">
         <label class="filter-label">时间</label>
         <USelectMenu v-model="timeFilter" :options="timeOptions" value-attribute="value" option-attribute="label" class="filter-select">
-          <template #label>{{ timeOptions.find(o => o.value === timeFilter)?.label || '全部' }}</template>
+          <template #label>{{ timeOptions.find(o => o.value === timeFilter)?.label || '最近3天' }}</template>
         </USelectMenu>
       </div>
+      <p class="retention-tip">仅展示最近 3 天内的充值记录</p>
     </div>
 
     <!-- 记录列表 -->
@@ -42,7 +43,7 @@
       </div>
       <div v-else-if="filteredRecords.length === 0" class="center-box">
         <span style="font-size:48px">📭</span>
-        <p>暂无充值记录</p>
+        <p>近3天暂无充值记录</p>
         <button class="mini-btn" @click="goToRecharge">立即充值</button>
       </div>
       <div v-else class="record-list">
@@ -87,7 +88,7 @@ const tips = useTips();
 const rechargeRecords = ref([]);
 const loading = ref(false);
 const statusFilter = ref('all');
-const timeFilter = ref('all');
+const timeFilter = ref('3days');
 const queryLoading = ref({});
 const queryCooldowns = ref({});
 const cooldownTimers = ref({});
@@ -101,10 +102,8 @@ const statusOptions = [
 ];
 
 const timeOptions = [
-  { label: '全部时间', value: 'all' },
-  { label: '最近7天', value: '7days' },
-  { label: '最近30天', value: '30days' },
-  { label: '最近3个月', value: '3months' }
+  { label: '最近3天', value: '3days' },
+  { label: '今天', value: 'today' }
 ];
 
 const totalRecharge = computed(() =>
@@ -118,13 +117,14 @@ const filteredRecords = computed(() => {
     const v = parseInt(statusFilter.value);
     f = f.filter(r => r.payment_status === v);
   }
-  if (timeFilter.value !== 'all') {
-    const now = new Date(); const cutoff = new Date();
-    if (timeFilter.value === '7days') cutoff.setDate(now.getDate() - 7);
-    else if (timeFilter.value === '30days') cutoff.setDate(now.getDate() - 30);
-    else if (timeFilter.value === '3months') cutoff.setMonth(now.getMonth() - 3);
-    f = f.filter(r => new Date(r.created_at) >= cutoff);
+  const now = new Date();
+  const cutoff = new Date(now);
+  if (timeFilter.value === 'today') {
+    cutoff.setHours(0, 0, 0, 0);
+  } else {
+    cutoff.setDate(now.getDate() - 3);
   }
+  f = f.filter(r => new Date(r.created_at) >= cutoff);
   return f.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
 });
 
@@ -244,7 +244,10 @@ onUnmounted(() => {
 .filter-bar {
   background: var(--surface-container); /* no-line rule */;
   border-radius: 16px; padding: 16px 20px;
-  display: flex; gap: 20px; flex-wrap: wrap;
+  display: flex; gap: 20px; flex-wrap: wrap; align-items: center;
+}
+.retention-tip {
+  margin: 0 0 0 auto; font-size: 12px; color: var(--on-surface-variant);
 }
 .filter-group { display: flex; align-items: center; gap: 10px; }
 .filter-label { font-size: 13px; color: var(--on-surface-variant); font-weight: 500; white-space: nowrap; }

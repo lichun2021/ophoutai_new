@@ -3,7 +3,7 @@
     <!-- 页面标题 -->
     <div class="page-header">
       <h1>购买记录</h1>
-      <p>查看您的所有购买记录和消费明细</p>
+      <p>仅展示最近 3 天内的购买记录和消费明细</p>
     </div>
 
     <!-- 统计卡片 -->
@@ -13,7 +13,7 @@
           <UIcon name="i-heroicons-currency-dollar" />
         </div>
                   <div class="stat-content">
-            <h3>累计消费(平台币)</h3>
+            <h3>近3天消费(平台币)</h3>
             <p class="stat-value">
               <img src="/logo-warm.svg" alt="平台币" class="stat-coin-icon" />
               {{ formatCoins(totalSpent) }}
@@ -26,7 +26,7 @@
             <UIcon name="i-heroicons-shopping-cart" />
           </div>
           <div class="stat-content">
-            <h3>购买次数</h3>
+            <h3>近3天购买次数</h3>
             <p class="stat-value">{{ purchaseCount }}次</p>
           </div>
       </div>
@@ -77,7 +77,7 @@
       <div v-else-if="filteredOrders.length === 0" class="empty-state">
         <div class="empty-content">
           <UIcon name="i-heroicons-shopping-bag" class="empty-icon" />
-          <h3>暂无购买记录</h3>
+          <h3>近3天暂无购买记录</h3>
           <p>您还没有购买任何商品，快去商城看看精彩的礼包吧！</p>
           
           <!-- 推荐操作 -->
@@ -194,7 +194,7 @@ const tips = useTips();
 const purchaseOrders = ref([]);
 const loading = ref(false);
 const statusFilter = ref('all');
-const timeFilter = ref('all');
+const timeFilter = ref('3days');
 
 // 状态选项 - 根据 payment_status 字段定义
 const statusOptions = [
@@ -205,10 +205,8 @@ const statusOptions = [
 
 // 时间选项
 const timeOptions = [
-  { label: '全部时间', value: 'all' },
-  { label: '最近7天', value: '7days' },
-  { label: '最近30天', value: '30days' },
-  { label: '最近3个月', value: '3months' }
+  { label: '最近3天', value: '3days' },
+  { label: '今天', value: 'today' }
 ];
 
 // 计算属性
@@ -231,25 +229,15 @@ const filteredOrders = computed(() => {
     filtered = filtered.filter(order => order.payment_status !== 3);
   }
 
-  // 时间筛选 - 使用 created_at
-  if (timeFilter.value !== 'all') {
-    const now = new Date();
-    const cutoff = new Date();
-    
-    switch (timeFilter.value) {
-      case '7days':
-        cutoff.setDate(now.getDate() - 7);
-        break;
-      case '30days':
-        cutoff.setDate(now.getDate() - 30);
-        break;
-      case '3months':
-        cutoff.setMonth(now.getMonth() - 3);
-        break;
-    }
-    
-    filtered = filtered.filter(order => new Date(order.created_at) >= cutoff);
+  // 时间筛选 - 使用 created_at（最多展示最近 3 天）
+  const now = new Date();
+  const cutoff = new Date(now);
+  if (timeFilter.value === 'today') {
+    cutoff.setHours(0, 0, 0, 0);
+  } else {
+    cutoff.setDate(now.getDate() - 3);
   }
+  filtered = filtered.filter(order => new Date(order.created_at) >= cutoff);
 
   return filtered.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
 });
