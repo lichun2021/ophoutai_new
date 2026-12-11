@@ -3,6 +3,7 @@ type ReportFilter = {
     endDate: string;
     channelCodes?: string[];
     gameCodes?: string[];
+    limitDays?: number;
     limitToLastMonth?: boolean;
 };
 
@@ -24,7 +25,14 @@ export async function readReportPaymentAmounts(sql: QueryDatabase, filter: Repor
         `${method} <> 'ptb'`
     ];
     const params = [startDate, endDate];
-    if (filter.limitToLastMonth) conditions.push('pr.created_at >= DATE_SUB(CURDATE(), INTERVAL 1 MONTH)');
+    if (filter.limitDays !== undefined) {
+        if (!Number.isInteger(filter.limitDays) || filter.limitDays <= 0) {
+            throw new Error('无效的天数限制');
+        }
+        conditions.push(`pr.created_at >= DATE_SUB(CURDATE(), INTERVAL ${filter.limitDays} DAY)`);
+    } else if (filter.limitToLastMonth) {
+        conditions.push('pr.created_at >= DATE_SUB(CURDATE(), INTERVAL 1 MONTH)');
+    }
     for (const [column, codes] of [['channel_code', channelCodes], ['game_code', gameCodes]] as const) {
         if (codes) {
             conditions.push(`pr.${column} IN (${codes.map(() => '?').join(',')})`);

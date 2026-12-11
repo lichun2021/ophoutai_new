@@ -44,7 +44,7 @@
             <UIcon name="i-heroicons-banknotes" class="w-8 h-8" />
           </div>
           <div class="stat-info">
-            <div class="stat-label">总充值金额</div>
+            <div class="stat-label">区间充值金额</div>
             <div class="stat-number">¥{{ formatAmount(totalRechargeAmount) }}</div>
           </div>
         </div>
@@ -147,20 +147,20 @@ const todayRegister = ref(0);
 const todayRecharge = ref(0);
 const totalRechargeAmount = ref(0);
 
-// 选项卡配置 - 使用 1,2,3 映射到 7日,30日,60日
-const activeTab = ref(1);
+// 选项卡配置 - 使用 1,2,3 映射到 今日,3日,7日（代理后台仅支持近7天数据）
+const activeTab = ref(2);
 
 // 日期映射表
 const daysMapping = {
-  1: 7,
-  2: 30,
-  3: 60
+  1: 1,
+  2: 3,
+  3: 7
 };
 
 const tabItems = [
-  { label: '7日', value: 1 },
-  { label: '30日', value: 2 },
-  { label: '60日', value: 3 }
+  { label: '今日', value: 1 },
+  { label: '3日', value: 2 },
+  { label: '7日', value: 3 }
 ];
 
 // 数据记录数

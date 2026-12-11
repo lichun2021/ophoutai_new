@@ -3,7 +3,7 @@
     <!-- 页面标题 -->
     <div class="page-header">
       <h2 class="text-2xl font-bold text-gray-900 mb-2">订单支付数据</h2>
-      <p class="text-sm text-gray-500 mb-6">仅支持查询最近一个月的流水，列表、金额统计和导出均受此限制。</p>
+      <p class="text-sm text-gray-500 mb-6">仅支持查询最近7天的流水，列表、金额统计和导出均受此限制。</p>
     </div>
 
     <!-- 统计卡片 -->
@@ -466,9 +466,9 @@ const selected = ref({
 
 // 日期范围选项
 const dateRanges = [
-  { label: '最近7天', days: 7 },
-  { label: '最近14天', days: 14 },
-  { label: '最近30天', days: 30 }
+  { label: '今天', days: 1 },
+  { label: '最近3天', days: 3 },
+  { label: '最近7天', days: 7 }
 ];
 
 // 表格列定义
@@ -626,7 +626,7 @@ const isRangeSelected = (days) => {
 
 // 格式化日期范围显示
 const formatDateRange = (startDate, endDate) => {
-  if (!startDate || !endDate) return '最近一个月（点击选择时间区间）';
+  if (!startDate || !endDate) return '最近7天（点击选择时间区间）';
   return `${startDate} ~ ${endDate}`;
 };
 
@@ -1153,8 +1153,8 @@ const getQuerySuccessRate = () => {
 
 // 获取日期范围文本
 const getDateRangeText = () => {
-  if (!filters.startDate || !filters.endDate) return '查询范围：最近一个月';
-  return `${filters.startDate} 至 ${filters.endDate}（仅显示最近一个月内数据）`;
+  if (!filters.startDate || !filters.endDate) return '查询范围：最近7天';
+  return `${filters.startDate} 至 ${filters.endDate}（仅显示最近7天内数据）`;
 };
 
 // 检查订单是否超过24小时
