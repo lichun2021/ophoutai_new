@@ -4,7 +4,8 @@ const approvedOrigins = new Set([
   'http://192.168.10.67:8080', 'http://192.168.10.67:8081',
   'http://192.168.10.68:8080', 'http://192.168.10.68:8081',
   'http://192.168.10.213:8080', 'http://192.168.10.213:8081',
-  'http://192.168.10.104:8081', 'http://192.168.10.218:8080',
+  'http://192.168.10.104:8080', 'http://192.168.10.104:8081',
+  'http://192.168.10.218:8080',
 ]);
 
 // Additional approved endpoints belong to deployment configuration, outside GameServers.

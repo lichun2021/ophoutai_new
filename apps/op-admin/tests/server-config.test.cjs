@@ -26,6 +26,9 @@ function event(adminId, body = {}, id) {
 test('named game targets must match an approved origin, its DB host and a game schema', () => {
     assert.equal(isApprovedGameServer(config), true);
     assert.equal(isApprovedGameServer({ ...config, webhost: config.webhost + '/', bname: 'game_9998' }), true);
+    assert.equal(isApprovedGameServer({
+        ...config, server_id: 10025, name: 'S25', webhost: 'http://192.168.10.104:8080', dbip: '192.168.10.104', bname: 'game_10025'
+    }), true);
     for (const patch of [
         { dbip: 'localhost' }, { dbip: '192.168.10.68' }, { bname: 'quantum_db' },
         { webhost: 'http://127.0.0.1:1' }, { webhost: 'http://192.168.10.67:9090' },
