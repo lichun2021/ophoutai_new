@@ -101,7 +101,7 @@ export const getPlayers = async (evt: H3Event) => {
           createTime,
           battlePoint
         FROM player
-        WHERE invalid = 0
+        WHERE invalid = 0 AND isActive = 1
         ORDER BY loginTime DESC
       `,
       database: server
@@ -993,57 +993,92 @@ export const deletePlayer = async (evt: H3Event) => {
       };
     }
 
+    let targetPlayer: any = null;
+    let requestParams: Record<string, any> = { playerId: String(playerId), endpoint: 'idip/4463' };
+
     try {
       // 获取游戏服务器配置
       const gameServer = await getGameServerByIdentifier(server);
-      if (!gameServer) {
+      if (!gameServer || gameServer.is_active !== 1) {
         return {
           success: false,
-          message: '游戏服务器不存在'
+          message: '游戏服务器不存在或未启用'
         };
       }
 
-      // 先获取玩家名称（用于日志）
-      const playerName = await getPlayerName(server, playerId);
+      // 从实际游戏角色读取身份信息，校验角色存在且未被删除
+      const players = await gameDbSql({
+        database: gameServer.bname,
+        query: 'SELECT id, name, openid, puid, platform, serverId, isActive FROM player WHERE id = ? AND invalid = 0 LIMIT 1',
+        values: [String(playerId)]
+      }) as any[];
+      const player = players[0];
+      if (!player) {
+        throw new Error('游戏服中没有找到该角色');
+      }
+      targetPlayer = player;
+      if (Number(player.isActive) === 0) {
+        throw new Error('该角色已被删除');
+      }
 
-      // 调用游戏服务器接口（命令 id 为 userDel，见游戏服 script.xml，注册的是 PlayerDeleteHandler）
-      const url = `${gameServer.webhost}/script/userDel?playerId=${playerId}`;
-      const response = await fetch(url);
-      const result = await response.json();
+      const openId = String(player.openid || '').trim();
+      const rawPlatform = String(player.platform || '').trim();
+      const partition = String(player.serverId || String(server).replace(/^game_/, '')).trim();
+      if (!openId || !partition) {
+        throw new Error('角色身份信息不完整，停止删除');
+      }
+
+      const platId: 1 | 2 | undefined = rawPlatform === 'android' ? 1 : (rawPlatform === 'ios' ? 2 : undefined);
+      requestParams = {
+        playerId: String(player.id),
+        roleId: String(player.id),
+        openId,
+        partition,
+        ...(platId !== undefined ? { platId } : {}),
+        endpoint: 'idip/4463'
+      };
+
+      // 调用游戏服正式 IDIP 删除角色接口（idip/4463，对应 DeleteRoleHandler）
+      const idipClient = await createIdipClientForServer(server);
+      const result = await idipClient.deleteRole({
+        partition,
+        openId,
+        roleId: String(player.id),
+        ...(platId !== undefined ? { platId } : {})
+      });
 
       await insertGmOperationLog({
         op_type: 'delete_player',
         server,
-        player_id: String(playerId),
-        player_name: playerName || null,
-        request_params: { playerId },
+        player_id: String(player.id),
+        player_name: player.name || null,
+        open_id: openId,
+        role_id: String(player.id),
+        platform: rawPlatform || null,
+        request_params: requestParams,
         response_result: result,
-        success: result.success ? 1 : 0,
-        error_message: result.success ? null : result.message,
+        success: 1,
+        error_message: null,
         admin_id: admin?.id ?? null,
         admin_name: admin?.name ?? null
       });
 
-      if (result.success) {
-        return {
-          success: true,
-          message: result.message || '删除角色成功'
-        };
-      } else {
-        return {
-          success: false,
-          message: result.message || '删除角色失败'
-        };
-      }
+      return {
+        success: true,
+        message: '删除角色成功'
+      };
     } catch (error: any) {
       console.error('[GM] 调用删除角色接口失败:', error);
-      const playerName = await getPlayerName(server, playerId);
+      const playerName = targetPlayer?.name || await getPlayerName(server, playerId);
       await insertGmOperationLog({
         op_type: 'delete_player',
         server,
         player_id: String(playerId),
         player_name: playerName || null,
-        request_params: { playerId },
+        open_id: targetPlayer?.openid ? String(targetPlayer.openid) : null,
+        role_id: String(playerId),
+        platform: targetPlayer?.platform ? String(targetPlayer.platform) : null,
+        request_params: requestParams,
         response_result: null,
         success: 0,
         error_message: error?.message || '接口调用失败',

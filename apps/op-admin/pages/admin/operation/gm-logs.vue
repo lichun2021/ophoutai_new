@@ -61,8 +61,14 @@
               <div>时长(秒)：{{ getParam(row, 'banSeconds') }}</div>
               <div>原因：{{ getParam(row, 'banReason') }}</div>
             </div>
-            <div v-else>
+            <div v-else-if="row.op_type === 'delete_player'">
+              <div>角色ID：{{ getParam(row, 'roleId') || getParam(row, 'playerId') || row.player_id || '-' }}</div>
+            </div>
+            <div v-else-if="row.success || !row.error_message">
               <span>-</span>
+            </div>
+            <div v-if="!row.success && row.error_message" class="text-red-500">
+              失败原因：{{ row.error_message }}
             </div>
           </div>
         </template>
@@ -105,7 +111,9 @@ const opTypeOptions = [
   { label: '解封', value: 'unban' },
   { label: '发物资', value: 'send_items' },
   { label: '充值', value: 'recharge' },
-  { label: '发邮件', value: 'send_mail' }
+  { label: '发邮件', value: 'send_mail' },
+  { label: '开罩子', value: 'open_protect_shield' },
+  { label: '删除角色', value: 'delete_player' }
 ];
 
 const columns = [
@@ -131,6 +139,8 @@ const formatOpType = (t: string) => {
     case 'send_items': return '发物资';
     case 'send_mail': return '发邮件';
     case 'recharge': return '充值';
+    case 'open_protect_shield': return '开罩子';
+    case 'delete_player': return '删除角色';
     default: return t;
   }
 };

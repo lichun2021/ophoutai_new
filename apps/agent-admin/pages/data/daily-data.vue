@@ -1,6 +1,6 @@
 <template>
   <div class="daily-data-page">
-    <p class="text-sm text-gray-500 mb-4">仅展示最近一个月的数据，筛选、统计及导出均受此限制。</p>
+    <p class="text-sm text-gray-500 mb-4">仅展示最近7天的数据，筛选、统计及导出均受此限制。</p>
     <!-- 页面标题 -->
     <div class="page-header">
       <div class="flex items-center gap-3 mb-6">
@@ -795,11 +795,9 @@ const selected = ref({
 
 // 日期范围选项
 const dateRanges = [
-  { label: '最近7天', days: 7 },
-  { label: '最近14天', days: 14 },
-  { label: '最近30天', days: 30 },
-  { label: '最近60天', days: 60 },
-  { label: '最近90天', days: 90 }
+  { label: '今天', days: 1 },
+  { label: '最近3天', days: 3 },
+  { label: '最近7天', days: 7 }
 ];
 
 // 表格列定义

@@ -136,6 +136,25 @@ export class IdipClient {
     });
   }
 
+  // 删除指定角色 idip/4463（游戏服 DeleteRoleHandler）
+  async deleteRole(params: {
+    partition: string;
+    openId: string;
+    roleId: string;
+    platId?: Plat;
+  }) {
+    const body: Record<string, any> = {
+      Partition: params.partition,
+      OpenId: params.openId,
+      RoleId: params.roleId,
+      Serial: IdipClient.genSerial(),
+    };
+    if (params.platId !== undefined) {
+      body.PlatId = params.platId;
+    }
+    return this.call(params.partition, '4463', body);
+  }
+
   // 解封账号 idip/4107
   async unbanUser(params: {
     partition: string;

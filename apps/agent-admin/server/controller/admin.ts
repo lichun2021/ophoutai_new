@@ -14,8 +14,9 @@ import { queryRechargeDaily, countRechargeDaily } from '../model/rechargeDaily';
 import { convertToChinaDateString, getChinaDateString, getChinaDateStringDaysAgo, getChinaYesterdayString } from '../utils/timezone';
 
 
-// 所有代理端流水与报表共用同一自然月边界（含边界当天）。
-const AGENT_HISTORY_START_SQL = 'DATE_SUB(CURDATE(), INTERVAL 1 MONTH)';
+// 所有代理端流水与报表共用同一 7 天边界（含边界当天）。
+const AGENT_HISTORY_WINDOW_DAYS = 7;
+const AGENT_HISTORY_START_SQL = `DATE_SUB(CURDATE(), INTERVAL ${AGENT_HISTORY_WINDOW_DAYS} DAY)`;
 
 export const read = async (evt?: H3Event) => {
     try {
@@ -2396,7 +2397,7 @@ export const getPaymentRecords = async (evt: H3Event) => {
     }
 }
 
-// 代理端流水只展示最近一个自然月；独立于请求筛选，订单号查询和导出也不能绕过。
+// 代理端流水只展示最近 7 天；独立于请求筛选，订单号查询和导出也不能绕过。
 const AGENT_PAYMENT_HISTORY_CONDITION = `pr.created_at >= ${AGENT_HISTORY_START_SQL}`;
 
 // 支付方式筛选统一处理（兼容中文名称和代码）
@@ -3569,7 +3570,7 @@ export const getDailyReportDetails = async (evt: H3Event) => {
         const [statsRows, payments] = await Promise.all([
             sql({ query: dailyStatsQuery, values }) as Promise<any[]>,
             splitSteam ? readReportPaymentAmounts(sql, {
-                startDate, endDate, channelCodes, gameCodes, limitToLastMonth: true
+                startDate, endDate, channelCodes, gameCodes, limitDays: AGENT_HISTORY_WINDOW_DAYS
             }) : undefined
         ]);
         const byDate = new Map(statsRows.map(row => [formatDateToString(row.date), row]));
@@ -4659,7 +4660,7 @@ export const getChannelData = async (evt: H3Event) => {
                         GROUP BY stat_date ORDER BY stat_date DESC`,
                 values: params,
             }),
-            readReportPaymentAmounts(sql, { startDate, endDate, channelCodes, gameCodes, limitToLastMonth: true }),
+            readReportPaymentAmounts(sql, { startDate, endDate, channelCodes, gameCodes, limitDays: AGENT_HISTORY_WINDOW_DAYS }),
         ]);
 
         const dates = new Map<string, any>();
