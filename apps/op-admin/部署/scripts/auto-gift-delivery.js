@@ -11,6 +11,8 @@
 
 import mysql from 'mysql2/promise';
 import { createHmac } from 'crypto';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { DB_CONFIG, logInfo, logError, logWarn } from './config.js';
 import { AUTO_GIFT_CONFIG, validateGiftRule, validateUser } from './auto-gift-config.js';
 
@@ -100,38 +102,51 @@ const paidRoleOwnerAndServer = `gc.user_id = pr.user_id
     AND gc.server_id = pr.world_id`;
 
 /**
- * 获取用户当日充值总额（按服务器分区）
+ * 构造区服备注精确匹配参数，避免 `%服务器1001%` 误匹配 `服务器10010`
+ */
+function buildServerRemarkMatchParams(serverId) {
+    const sid = String(serverId).trim();
+    return [`%服务器${sid} - %`, `%服务器${sid}`];
+}
+
+/**
+ * 获取单个角色当日消费总额（按单角色+区服独立统计）
  * 统计规则：
  * 1. 平台币购买：直接累加金额
  * 2. 微信/支付宝购买礼包：金额 × 10 转换为平台币等价值
  */
-async function getUserDailyConsumeByServer(connection, subUserId, targetDate, serverId) {
-try {
+async function getRoleDailyConsume(connection, subUserId, targetDate, serverId, roleUuid) {
+    const normalizedRoleUuid = String(roleUuid || '').trim();
+    if (!normalizedRoleUuid) return 0;
+
+    try {
         // 1. 统计平台币消费
         const platformCoinQuery = `
             SELECT COALESCE(SUM(pr.amount), 0) as daily_amount
             FROM paymentrecords pr
-            WHERE EXISTS (
+            WHERE pr.wuid = ?
+            AND EXISTS (
                 SELECT 1 FROM gamecharacters gc
                 WHERE gc.uuid = pr.wuid AND ${paidRoleOwnerAndServer}
-                  AND gc.subuser_id = ? AND gc.server_id = ?
+                  AND gc.subuser_id = ? AND gc.server_id = ? AND gc.uuid = ?
             )
             AND DATE(pr.created_at) = ?
             AND pr.payment_status IN (3, 4)
             AND (pr.payment_way LIKE '%平台币%')
         `;
         
-        const [platformRows] = await connection.execute(platformCoinQuery, [subUserId, serverId, targetDate]);
+        const [platformRows] = await connection.execute(platformCoinQuery, [normalizedRoleUuid, subUserId, serverId, normalizedRoleUuid, targetDate]);
         const platformAmount = parseFloat(platformRows[0]?.daily_amount || 0);
         
         // 2. 统计微信/支付宝购买礼包的金额（×10转换为平台币）
         const thirdPartyGiftQuery = `
             SELECT COALESCE(SUM(pr.amount), 0) as gift_amount
             FROM paymentrecords pr
-            WHERE EXISTS (
+            WHERE pr.role_id = ?
+            AND EXISTS (
                 SELECT 1 FROM gamecharacters gc
                 WHERE gc.uuid = pr.role_id AND ${paidRoleOwnerAndServer}
-                  AND gc.subuser_id = ? AND gc.server_id = ?
+                  AND gc.subuser_id = ? AND gc.server_id = ? AND gc.uuid = ?
             )
             AND DATE(pr.created_at) = ?
             AND pr.payment_status IN (3, 4)
@@ -139,88 +154,95 @@ try {
             AND (pr.server_url LIKE 'gift://%')
         `;
         
-        const [giftRows] = await connection.execute(thirdPartyGiftQuery, [subUserId, serverId, targetDate]);
+        const [giftRows] = await connection.execute(thirdPartyGiftQuery, [normalizedRoleUuid, subUserId, serverId, normalizedRoleUuid, targetDate]);
         const giftAmount = parseFloat(giftRows[0]?.gift_amount || 0) * 10; // 礼包金额×10
         
         const totalAmount = platformAmount + giftAmount;
         
         if (giftAmount > 0) {
-            logInfo(`📊 [当日消费] 子账号=${subUserId}, 服务器=${serverId}, 平台币=${formatMoney(platformAmount)}, 礼包(×10)=${formatMoney(giftAmount)}, 总计=${formatMoney(totalAmount)}`);
+            logInfo(`📊 [当日消费] 子账号=${subUserId}, 服务器=${serverId}, 角色=${normalizedRoleUuid}, 平台币=${formatMoney(platformAmount)}, 礼包(×10)=${formatMoney(giftAmount)}, 总计=${formatMoney(totalAmount)}`);
         }
         
         return totalAmount;
     } catch (error) {
-        logError(`获取用户当日消费失败: ${error.message}`);
+        logError(`获取角色当日消费失败: ${error.message}`);
         return 0;
     }
 }
 
 /**
- * 获取用户累计充值总额（按服务器分区）
+ * 获取单个角色累计消费总额（按单角色+区服独立统计）
  * 统计规则：
  * 1. 平台币购买：直接累加金额
  * 2. 微信/支付宝购买礼包：金额 × 10 转换为平台币等价值
  */
-async function getUserTotalConsumeByServer(connection, subUserId, serverId) {
+async function getRoleTotalConsume(connection, subUserId, serverId, roleUuid) {
+    const normalizedRoleUuid = String(roleUuid || '').trim();
+    if (!normalizedRoleUuid) return 0;
+
     try {
         // 1. 统计平台币消费
         const platformCoinQuery = `
             SELECT COALESCE(SUM(pr.amount), 0) as total_amount
             FROM paymentrecords pr
-            WHERE EXISTS (
+            WHERE pr.wuid = ?
+            AND EXISTS (
                 SELECT 1 FROM gamecharacters gc
                 WHERE gc.uuid = pr.wuid AND ${paidRoleOwnerAndServer}
-                  AND gc.subuser_id = ? AND gc.server_id = ?
+                  AND gc.subuser_id = ? AND gc.server_id = ? AND gc.uuid = ?
             )
             AND pr.payment_status IN (3, 4)
             AND (pr.payment_way LIKE '%平台币%')
         `;
         
-        const [platformRows] = await connection.execute(platformCoinQuery, [subUserId, serverId]);
+        const [platformRows] = await connection.execute(platformCoinQuery, [normalizedRoleUuid, subUserId, serverId, normalizedRoleUuid]);
         const platformAmount = parseFloat(platformRows[0]?.total_amount || 0);
         
         // 2. 统计微信/支付宝购买礼包的金额（×10转换为平台币）
         const thirdPartyGiftQuery = `
             SELECT COALESCE(SUM(pr.amount), 0) as gift_amount
             FROM paymentrecords pr
-            WHERE EXISTS (
+            WHERE pr.role_id = ?
+            AND EXISTS (
                 SELECT 1 FROM gamecharacters gc
                 WHERE gc.uuid = pr.role_id AND ${paidRoleOwnerAndServer}
-                  AND gc.subuser_id = ? AND gc.server_id = ?
+                  AND gc.subuser_id = ? AND gc.server_id = ? AND gc.uuid = ?
             )
             AND pr.payment_status IN (3, 4)
             AND (pr.payment_way LIKE '%微信%' OR pr.payment_way LIKE '%支付宝%' OR pr.payment_way LIKE '%wechat%' OR pr.payment_way LIKE '%alipay%')
             AND (pr.server_url LIKE 'gift://%')
         `;
         
-        const [giftRows] = await connection.execute(thirdPartyGiftQuery, [subUserId, serverId]);
+        const [giftRows] = await connection.execute(thirdPartyGiftQuery, [normalizedRoleUuid, subUserId, serverId, normalizedRoleUuid]);
         const giftAmount = parseFloat(giftRows[0]?.gift_amount || 0) * 10; // 礼包金额×10
         
         const totalAmount = platformAmount + giftAmount;
         
         if (giftAmount > 0) {
-            logInfo(`📊 [累计消费] 子账号=${subUserId}, 服务器=${serverId}, 平台币=${formatMoney(platformAmount)}, 礼包(×10)=${formatMoney(giftAmount)}, 总计=${formatMoney(totalAmount)}`);
+            logInfo(`📊 [累计消费] 子账号=${subUserId}, 服务器=${serverId}, 角色=${normalizedRoleUuid}, 平台币=${formatMoney(platformAmount)}, 礼包(×10)=${formatMoney(giftAmount)}, 总计=${formatMoney(totalAmount)}`);
         }
         
         return totalAmount;
     } catch (error) {
-        logError(`获取用户累计消费失败: ${error.message}`);
+        logError(`获取角色累计消费失败: ${error.message}`);
         return 0;
     }
 }
 
 /**
- * 获取用户在哪些服务器有充值记录
+ * 获取子账号当日有消费记录的 (区服, 角色UUID) 列表
  * 包括：平台币消费 + 微信/支付宝购买礼包
  */
-async function getUserServerList(connection, subUserId, targetDate) {
+async function getUserRoleTargets(connection, subUserId, targetDate) {
     try {
-        // 1. 获取平台币消费的服务器列表
+        // 1. 获取平台币消费的角色列表
         const platformQuery = `
-            SELECT DISTINCT gc.server_id as server_id
+            SELECT DISTINCT gc.server_id as server_id, gc.uuid as role_uuid
             FROM gamecharacters gc
             WHERE gc.subuser_id = ? 
             AND gc.server_id IS NOT NULL
+            AND gc.uuid IS NOT NULL
+            AND gc.uuid <> ''
             AND EXISTS (
                 SELECT 1 FROM paymentrecords pr
                 WHERE pr.wuid = gc.uuid AND ${paidRoleOwnerAndServer}
@@ -230,12 +252,14 @@ async function getUserServerList(connection, subUserId, targetDate) {
             )
         `;
         
-        // 2. 获取微信/支付宝购买礼包的服务器列表
+        // 2. 获取微信/支付宝购买礼包的角色列表
         const giftQuery = `
-            SELECT DISTINCT gc.server_id as server_id
+            SELECT DISTINCT gc.server_id as server_id, gc.uuid as role_uuid
             FROM gamecharacters gc
             WHERE gc.subuser_id = ? 
             AND gc.server_id IS NOT NULL
+            AND gc.uuid IS NOT NULL
+            AND gc.uuid <> ''
             AND EXISTS (
                 SELECT 1 FROM paymentrecords pr
                 WHERE pr.role_id = gc.uuid AND ${paidRoleOwnerAndServer}
@@ -249,20 +273,29 @@ async function getUserServerList(connection, subUserId, targetDate) {
         const [platformRows] = await connection.execute(platformQuery, [subUserId, targetDate]);
         const [giftRows] = await connection.execute(giftQuery, [subUserId, targetDate]);
         
-        // 合并并去重服务器ID
-        const serverSet = new Set();
-        platformRows.forEach(row => serverSet.add(row.server_id));
-        giftRows.forEach(row => serverSet.add(row.server_id));
-        
-        const serverList = Array.from(serverSet).sort((a, b) => a - b);
-        
-        if (giftRows.length > 0) {
-            logInfo(`📊 [服务器列表] 子账号=${subUserId}, 平台币服务器=${platformRows.length}个, 礼包服务器=${giftRows.length}个, 合并后=${serverList.length}个`);
+        // 合并并按 (server_id, role_uuid) 去重
+        const targetMap = new Map();
+        for (const row of [...platformRows, ...giftRows]) {
+            const roleUuid = String(row.role_uuid || '').trim();
+            if (!roleUuid || row.server_id === null || row.server_id === undefined) continue;
+            const serverId = Number(row.server_id);
+            const key = `${serverId}:${roleUuid}`;
+            if (!targetMap.has(key)) {
+                targetMap.set(key, { serverId, roleUuid });
+            }
         }
         
-        return serverList;
+        const targetList = Array.from(targetMap.values()).sort((a, b) =>
+            a.serverId - b.serverId || a.roleUuid.localeCompare(b.roleUuid)
+        );
+        
+        if (giftRows.length > 0 || targetList.length > 1) {
+            logInfo(`📊 [角色列表] 子账号=${subUserId}, 平台币角色=${platformRows.length}个, 礼包角色=${giftRows.length}个, 合并后=${targetList.length}个`);
+        }
+        
+        return targetList;
     } catch (error) {
-        logError(`获取用户服务器列表失败: ${error.message}`);
+        logError(`获取用户角色列表失败: ${error.message}`);
         return [];
     }
 }
@@ -290,68 +323,78 @@ async function getActiveGiftPackagesByCategory(connection, category) {
 }
 
 /**
- * 检查用户是否已经领取过指定礼包（按服务器分区）
+ * 检查单个角色是否已经领取过指定礼包（按主账号 + 角色UUID + 精确区服查重）
  * @param {*} connection 数据库连接
  * @param {*} subUserId 子账号ID
+ * @param {*} roleUuid 角色UUID
  * @param {*} packageId 礼包ID
  * @param {*} category 礼包分类 ('daily' 或 'cumulative')
  * @param {*} serverId 服务器ID
  * @param {*} targetDate 目标日期（仅对每日礼包有效）
- * @returns {Object} { received: boolean, failedRecordId: number|null } 
+ * @param {*} parentUserId 主账号ID（可选，未传时自动查询）
+ * @returns {Object} { received: boolean, failedRecordId: number|null }
  */
-async function hasUserReceivedPackageByServer(connection, subUserId, packageId, category, serverId, targetDate = null) {
+async function hasRoleReceivedPackage(connection, subUserId, roleUuid, packageId, category, serverId, targetDate = null, parentUserId = null) {
+    const normalizedRoleUuid = String(roleUuid || '').trim();
+    if (!normalizedRoleUuid) {
+        logError(`检查角色领取记录失败: 缺少角色UUID (子账号=${subUserId}, 礼包=${packageId}, 服务器=${serverId})`);
+        return { received: true, failedRecordId: null };
+    }
+
     try {
+        let resolvedParentUserId = parentUserId;
+        if (resolvedParentUserId === null || resolvedParentUserId === undefined) {
+            const [userRows] = await connection.execute('SELECT parent_user_id FROM subusers WHERE id = ?', [subUserId]);
+            resolvedParentUserId = userRows[0]?.parent_user_id;
+        }
+        if (resolvedParentUserId === null || resolvedParentUserId === undefined) {
+            logError(`检查角色领取记录失败: 未找到子账号 ${subUserId} 对应主账号`);
+            return { received: true, failedRecordId: null };
+        }
+
+        const [serverPatternDash, serverPatternEnd] = buildServerRemarkMatchParams(serverId);
+
         let query = `
             SELECT COUNT(*) as count
             FROM giftpackagepurchaserecords 
-            WHERE user_id IN (
-                SELECT parent_user_id FROM subusers WHERE id = ?
-            )
+            WHERE user_id = ?
+            AND thirdparty_uid = ?
             AND package_id = ?
             AND status = 'delivered'
             AND game_delivery_status = 'success'
-            AND remark LIKE ?
+            AND (remark LIKE ? OR remark LIKE ?)
         `;
         
-        const values = [subUserId, packageId, `%服务器${serverId}%`];
+        const values = [resolvedParentUserId, normalizedRoleUuid, packageId, serverPatternDash, serverPatternEnd];
         
         // 对于每日礼包，只检查当天是否已经领取过
         if (category === 'daily' && targetDate) {
             query += ' AND DATE(created_at) = ?';
             values.push(targetDate);
         }
-        // 对于累计充值礼包，检查历史是否领取过（一次性奖励）
+        // 对于累计充值礼包，检查该角色在该区服历史是否领取过（单角色一次性奖励）
         
-        logInfo(`🔍 [重复检查] 子账号=${subUserId}, 礼包=${packageId}, 分类=${category}, 服务器=${serverId}, 日期=${targetDate}`);
-        logInfo(`🔍 [重复检查] SQL: ${query}`);
+        logInfo(`🔍 [重复检查] 子账号=${subUserId}, 主账号=${resolvedParentUserId}, 角色=${normalizedRoleUuid}, 礼包=${packageId}, 分类=${category}, 服务器=${serverId}, 日期=${targetDate}`);
         logInfo(`🔍 [重复检查] 参数: [${values.join(', ')}]`);
-        
-        // 先查询主账号ID用于调试
-        const [userRows] = await connection.execute('SELECT parent_user_id FROM subusers WHERE id = ?', [subUserId]);
-        const parentUserId = userRows[0]?.parent_user_id;
-        logInfo(`🔍 [重复检查] 子账号${subUserId}对应主账号: ${parentUserId}`);
         
         const [rows] = await connection.execute(query, values);
         const hasReceived = parseInt(rows[0]?.count || 0) > 0;
         
         logInfo(`🔍 [重复检查] 查询结果: count=${rows[0]?.count}, 已领取=${hasReceived}`);
         
-        // 检查是否有失败的记录需要重试
-        // 注意：只有在没有成功记录的情况下才检查失败记录
-        // 如果既有成功又有失败，以成功为准，不再重试
+        // 检查是否有失败的记录需要重试（仅匹配当前角色）
         let failedRecordId = null;
         if (!hasReceived) {
             let failedQuery = `
                 SELECT id FROM giftpackagepurchaserecords 
-                WHERE user_id IN (
-                    SELECT parent_user_id FROM subusers WHERE id = ?
-                )
+                WHERE user_id = ?
+                AND thirdparty_uid = ?
                 AND package_id = ?
                 AND status = 'paid'
                 AND game_delivery_status = 'failed'
-                AND remark LIKE ?
+                AND (remark LIKE ? OR remark LIKE ?)
             `;
-            const failedValues = [subUserId, packageId, `%服务器${serverId}%`];
+            const failedValues = [resolvedParentUserId, normalizedRoleUuid, packageId, serverPatternDash, serverPatternEnd];
             
             if (category === 'daily' && targetDate) {
                 failedQuery += ' AND DATE(created_at) = ?';
@@ -362,30 +405,30 @@ async function hasUserReceivedPackageByServer(connection, subUserId, packageId, 
             const [failedRows] = await connection.execute(failedQuery, failedValues);
             if (failedRows.length > 0) {
                 failedRecordId = failedRows[0].id;
-                logWarn(`⚠️ [失败记录] 发现失败的礼包记录ID=${failedRecordId}，将重新尝试发送`);
+                logWarn(`⚠️ [失败记录] 发现失败的礼包记录ID=${failedRecordId} (角色=${normalizedRoleUuid})，将重新尝试发送`);
             }
         } else {
-            logInfo(`✅ [已成功] 该礼包已成功发送过，跳过任何失败记录`);
+            logInfo(`✅ [已成功] 角色 ${normalizedRoleUuid} 该礼包已成功发送过，跳过任何失败记录`);
         }
         
-        // 如果是每日礼包且未找到记录，显示详细的现有记录
+        // 如果是每日礼包且未找到记录，显示该角色现有记录
         if (category === 'daily' && !hasReceived && !failedRecordId && targetDate) {
-            logWarn(`⚠️ [每日礼包] 未找到${targetDate}的记录，检查现有记录...`);
+            logWarn(`⚠️ [每日礼包] 角色 ${normalizedRoleUuid} 未找到${targetDate}的记录，检查现有记录...`);
             const [existingRows] = await connection.execute(`
                 SELECT DATE(created_at) as record_date, COUNT(*) as count 
                 FROM giftpackagepurchaserecords 
-                WHERE user_id = ? AND package_id = ? AND status = 'delivered' 
-                AND game_delivery_status = 'success' AND remark LIKE ? 
+                WHERE user_id = ? AND thirdparty_uid = ? AND package_id = ? AND status = 'delivered' 
+                AND game_delivery_status = 'success' AND (remark LIKE ? OR remark LIKE ?) 
                 GROUP BY DATE(created_at) 
                 ORDER BY record_date DESC LIMIT 5
-            `, [parentUserId, packageId, `%服务器${serverId}%`]);
+            `, [resolvedParentUserId, normalizedRoleUuid, packageId, serverPatternDash, serverPatternEnd]);
             
-            logWarn(`⚠️ [每日礼包] 现有记录日期: ${JSON.stringify(existingRows)}`);
+            logWarn(`⚠️ [每日礼包] 角色 ${normalizedRoleUuid} 现有记录日期: ${JSON.stringify(existingRows)}`);
         }
         
         return { received: hasReceived, failedRecordId };
     } catch (error) {
-        logError(`检查用户领取记录失败: ${error.message}`);
+        logError(`检查角色领取记录失败: ${error.message}`);
         return { received: true, failedRecordId: null }; // 出错时假设已领取，避免重复发放
     }
 }
@@ -411,25 +454,14 @@ async function getUserInfo(connection, subUserId) {
 }
 
 /**
- * 创建自动发放的礼包购买记录
+ * 创建自动发放的礼包购买记录（严格绑定到指定角色UUID）
  */
-async function createAutoGiftRecord(connection, userInfo, giftPackage, rechargeAmount, category, serverId, targetDate = null) {
+async function createAutoGiftRecord(connection, userInfo, giftPackage, rechargeAmount, category, serverId, targetDate = null, roleUuid = '') {
     try {
-        // thirdparty_uid 使用角色表 uuid（同服最近登录优先）；只查询当前子账号的角色，避免匹配到其他子账号
-        let thirdpartyUid = '';
-        try {
-            const [gcRows] = await connection.execute(
-                `SELECT uuid FROM gamecharacters 
-                 WHERE subuser_id = ? AND server_id = ?
-                 ORDER BY last_login_at DESC, id DESC LIMIT 1`,
-                [userInfo.id, Number(serverId)]
-            );
-            if (Array.isArray(gcRows) && gcRows.length > 0 && gcRows[0].uuid) {
-                thirdpartyUid = String(gcRows[0].uuid);
-            }
-        } catch {}
-        if (!thirdpartyUid && userInfo.wuid) thirdpartyUid = String(userInfo.wuid);
-        if (!thirdpartyUid && userInfo.thirdparty_uid) thirdpartyUid = String(userInfo.thirdparty_uid);
+        const thirdpartyUid = String(roleUuid || '').trim();
+        if (!thirdpartyUid) {
+            throw new Error('缺少目标角色UUID，无法创建自动发放记录');
+        }
 
         const record = {
             user_id: userInfo.parent_user_id,
@@ -492,34 +524,14 @@ async function createAutoGiftRecord(connection, userInfo, giftPackage, rechargeA
 }
 
 /**
- * 发放礼包到游戏内
+ * 发放礼包到游戏内（严格发给目标角色UUID，不按最近登录猜测角色）
  */
-async function deliverGiftToGame(connection, purchaseRecordId, userInfo, serverId = null) {
+async function deliverGiftToGame(connection, purchaseRecordId, userInfo, serverId = null, roleUuid = '') {
     try {
         // 这里使用用户的游戏信息进行发放
         const targetServerId = serverId || userInfo.server_id || '1'; // 使用传入的服务器ID或默认服务器
         const partitionId = String(targetServerId); // 直接使用 gamecharacters.server_id（如 10001），无需映射
-        // RoleId 必须使用 gamecharacters.uuid（同服，最近登录优先）
-        // 只查询当前子账号的角色，避免匹配到同一主账号下其他子账号的角色
-        let roleId = '';
-        let characterName = '';
-        try {
-            const [gcRows] = await connection.execute(
-                `SELECT uuid, character_name FROM gamecharacters 
-                 WHERE subuser_id = ? AND server_id = ?
-                 ORDER BY last_login_at DESC, id DESC LIMIT 1`,
-                [userInfo.id, Number(targetServerId)]
-            );
-            if (Array.isArray(gcRows) && gcRows.length > 0 && gcRows[0].uuid) {
-                roleId = String(gcRows[0].uuid);
-                characterName = String(gcRows[0].character_name || '');
-            }
-        } catch {}
-        if (!roleId && userInfo.wuid) {
-            roleId = String(userInfo.wuid);
-        }
-        // 按区服配置调用该服 IDIP(4283) 发放物资
-        
+
         // 获取购买记录
         const [recordRows] = await connection.execute(
             'SELECT * FROM giftpackagepurchaserecords WHERE id = ?',
@@ -531,6 +543,12 @@ async function deliverGiftToGame(connection, purchaseRecordId, userInfo, serverI
         }
         
         const record = recordRows[0];
+        const roleId = String(roleUuid || record.thirdparty_uid || '').trim();
+        if (!roleId) {
+            const errMsg = '发放失败: 缺少目标角色ID';
+            await updateDeliveryRemark(connection, purchaseRecordId, 'failed', errMsg);
+            return { success: false, message: '缺少目标角色ID' };
+        }
         let giftItems;
         try {
             // 安全地解析gift_items，可能是字符串或已经是对象
@@ -703,9 +721,9 @@ async function processUserAutoGifts(connection, subUserId, targetDate) {
             return { processed: 0, delivered: 0 };
         }
         
-        // 获取用户当日在哪些服务器有“平台币消费”记录
-        const serverList = await getUserServerList(connection, subUserId, targetDate);
-        if (serverList.length === 0) {
+        // 获取用户当日在哪些 (服务器, 角色) 有消费记录
+        const roleTargets = await getUserRoleTargets(connection, subUserId, targetDate);
+        if (roleTargets.length === 0) {
             if (AUTO_GIFT_CONFIG.logging.verbose) {
                 logInfo(`用户 ${subUserId} 今日无充值记录`);
             }
@@ -715,39 +733,39 @@ async function processUserAutoGifts(connection, subUserId, targetDate) {
         let totalProcessed = 0;
         let totalDelivered = 0;
         
-        // 按服务器分区处理
-        for (const serverId of serverList) {
+        // 按单个角色 (serverId, roleUuid) 独立处理
+        for (const { serverId, roleUuid } of roleTargets) {
             if (AUTO_GIFT_CONFIG.logging.verbose) {
-                logInfo(`处理服务器 ${serverId} 的充值记录`);
+                logInfo(`处理服务器 ${serverId} 角色 ${roleUuid} 的消费记录`);
             }
             
-            // 获取该服务器的当日/累计平台币消费
+            // 获取该角色在该服务器的当日/累计消费
             const [dailyAmount, totalAmount] = await Promise.all([
-                getUserDailyConsumeByServer(connection, subUserId, targetDate, serverId),
-                getUserTotalConsumeByServer(connection, subUserId, serverId)
+                getRoleDailyConsume(connection, subUserId, targetDate, serverId, roleUuid),
+                getRoleTotalConsume(connection, subUserId, serverId, roleUuid)
             ]);
             
-        logInfo(`用户 ${subUserId} 服务器 ${serverId} 平台币消费: 当日=${formatMoney(dailyAmount)} 元, 累计=${formatMoney(totalAmount)} 元`);
+            logInfo(`用户 ${subUserId} 服务器 ${serverId} 角色 ${roleUuid} 平台币消费: 当日=${formatMoney(dailyAmount)} 元, 累计=${formatMoney(totalAmount)} 元`);
             
             let processed = 0;
             let delivered = 0;
             
-            // 处理当日“消费”礼包（平台币消费）
+            // 处理当日“消费”礼包（按单角色当日消费独立计算）
             if (dailyAmount >= AUTO_GIFT_CONFIG.categories.daily.minAmount) {
                 const dailyPackages = await getActiveGiftPackagesByCategory(connection, 'daily');
                 
                 for (const giftPackage of dailyPackages) {
                     // 验证礼包发放规则
                     const ruleValidation = validateGiftRule(dailyAmount, giftPackage, 'daily');
-                    logInfo(`礼包验证: ${giftPackage.package_name} - 当日消费:${formatMoney(dailyAmount)} 平台币 vs 礼包要求:${formatMoney(giftPackage.price_platform_coins)} 平台币 - 结果:${ruleValidation.valid} - 原因:${ruleValidation.reason}`);
+                    logInfo(`礼包验证: ${giftPackage.package_name} - 角色=${roleUuid} 当日消费:${formatMoney(dailyAmount)} 平台币 vs 礼包要求:${formatMoney(giftPackage.price_platform_coins)} 平台币 - 结果:${ruleValidation.valid} - 原因:${ruleValidation.reason}`);
                     if (!ruleValidation.valid) {
                         continue;
                     }
                     
-                    // 检查当天是否已经领取过该礼包（按服务器检查）
-                    const receiveCheck = await hasUserReceivedPackageByServer(connection, subUserId, giftPackage.id, 'daily', serverId, targetDate);
+                    // 检查该角色当天是否已经领取过该礼包（按角色+服务器检查）
+                    const receiveCheck = await hasRoleReceivedPackage(connection, subUserId, roleUuid, giftPackage.id, 'daily', serverId, targetDate, userInfo.parent_user_id);
                     
-                    logInfo(`📦 [每日礼包] ${giftPackage.package_name}: 用户=${subUserId}, 服务器=${serverId}, 已领取=${receiveCheck.received}, 失败记录ID=${receiveCheck.failedRecordId}`);
+                    logInfo(`📦 [每日礼包] ${giftPackage.package_name}: 用户=${subUserId}, 角色=${roleUuid}, 服务器=${serverId}, 已领取=${receiveCheck.received}, 失败记录ID=${receiveCheck.failedRecordId}`);
                     
                     if (!receiveCheck.received) {
                         try {
@@ -755,10 +773,10 @@ async function processUserAutoGifts(connection, subUserId, targetDate) {
                             
                             // 如果有失败的记录，重新发送；否则创建新记录
                             if (receiveCheck.failedRecordId) {
-                                logInfo(`🔄 [重试发送] 重新发送失败的礼包记录ID=${receiveCheck.failedRecordId}`);
+                                logInfo(`🔄 [重试发送] 重新发送失败的礼包记录ID=${receiveCheck.failedRecordId} (角色=${roleUuid})`);
                                 recordId = receiveCheck.failedRecordId;
                             } else {
-                                logInfo(`发放当日消费礼包: ${giftPackage.package_name} (${formatMoney(giftPackage.price_platform_coins)} 平台币) 给用户 ${subUserId} 服务器 ${serverId}`);
+                                logInfo(`发放当日消费礼包: ${giftPackage.package_name} (${formatMoney(giftPackage.price_platform_coins)} 平台币) 给用户 ${subUserId} 角色 ${roleUuid} 服务器 ${serverId}`);
                                 
                                 // 创建购买记录
                                 recordId = await createAutoGiftRecord(
@@ -768,14 +786,15 @@ async function processUserAutoGifts(connection, subUserId, targetDate) {
                                     dailyAmount, 
                                     'daily',
                                     serverId,
-                                    targetDate  // 传入目标日期用于补发
+                                    targetDate,  // 传入目标日期用于补发
+                                    roleUuid
                                 );
                             }
                             
                             processed++;
                             
                             // 发放到游戏内
-                            const deliveryResult = await deliverGiftToGame(connection, recordId, userInfo, serverId);
+                            const deliveryResult = await deliverGiftToGame(connection, recordId, userInfo, serverId, roleUuid);
                             if (deliveryResult.success) {
                                 delivered++;
                             }
@@ -787,7 +806,7 @@ async function processUserAutoGifts(connection, subUserId, targetDate) {
                 }
             }
             
-            // 处理“累计消费”礼包（平台币消费累计）
+            // 处理“累计消费”礼包（按单角色累计消费独立计算）
             if (totalAmount >= AUTO_GIFT_CONFIG.categories.cumulative.minAmount) {
                 const cumulativePackages = await getActiveGiftPackagesByCategory(connection, 'cumulative');
                 
@@ -798,10 +817,10 @@ async function processUserAutoGifts(connection, subUserId, targetDate) {
                         continue;
                     }
                     
-                    // 检查历史是否已经领取过该礼包（累计充值礼包按服务器一次性）
-                    const receiveCheck = await hasUserReceivedPackageByServer(connection, subUserId, giftPackage.id, 'cumulative', serverId);
+                    // 检查该角色历史是否已经领取过该礼包（按角色+服务器一次性）
+                    const receiveCheck = await hasRoleReceivedPackage(connection, subUserId, roleUuid, giftPackage.id, 'cumulative', serverId, null, userInfo.parent_user_id);
                     
-                    logInfo(`📦 [累计礼包] ${giftPackage.package_name}: 用户=${subUserId}, 服务器=${serverId}, 已领取=${receiveCheck.received}, 失败记录ID=${receiveCheck.failedRecordId}`);
+                    logInfo(`📦 [累计礼包] ${giftPackage.package_name}: 用户=${subUserId}, 角色=${roleUuid}, 服务器=${serverId}, 已领取=${receiveCheck.received}, 失败记录ID=${receiveCheck.failedRecordId}`);
                     
                     if (!receiveCheck.received) {
                         try {
@@ -809,10 +828,10 @@ async function processUserAutoGifts(connection, subUserId, targetDate) {
                             
                             // 如果有失败的记录，重新发送；否则创建新记录
                             if (receiveCheck.failedRecordId) {
-                                logInfo(`🔄 [重试发送] 重新发送失败的礼包记录ID=${receiveCheck.failedRecordId}`);
+                                logInfo(`🔄 [重试发送] 重新发送失败的礼包记录ID=${receiveCheck.failedRecordId} (角色=${roleUuid})`);
                                 recordId = receiveCheck.failedRecordId;
                             } else {
-                                logInfo(`发放累计消费礼包: ${giftPackage.package_name} (${formatMoney(giftPackage.price_platform_coins)} 平台币) 给用户 ${subUserId} 服务器 ${serverId}`);
+                                logInfo(`发放累计消费礼包: ${giftPackage.package_name} (${formatMoney(giftPackage.price_platform_coins)} 平台币) 给用户 ${subUserId} 角色 ${roleUuid} 服务器 ${serverId}`);
                                 
                                 // 创建购买记录
                                 recordId = await createAutoGiftRecord(
@@ -822,14 +841,15 @@ async function processUserAutoGifts(connection, subUserId, targetDate) {
                                     totalAmount, 
                                     'cumulative',
                                     serverId,
-                                    targetDate  // 传入目标日期用于补发
+                                    targetDate,  // 传入目标日期用于补发
+                                    roleUuid
                                 );
                             }
                             
                             processed++;
                             
                             // 发放到游戏内
-                            const deliveryResult = await deliverGiftToGame(connection, recordId, userInfo, serverId);
+                            const deliveryResult = await deliverGiftToGame(connection, recordId, userInfo, serverId, roleUuid);
                             if (deliveryResult.success) {
                                 delivered++;
                             }
@@ -845,7 +865,7 @@ async function processUserAutoGifts(connection, subUserId, targetDate) {
             totalDelivered += delivered;
             
             if (processed > 0) {
-                logInfo(`服务器 ${serverId} 处理完成: 创建 ${processed} 个礼包记录，成功发放 ${delivered} 个`);
+                logInfo(`服务器 ${serverId} 角色 ${roleUuid} 处理完成: 创建 ${processed} 个礼包记录，成功发放 ${delivered} 个`);
             }
         }
         
@@ -863,15 +883,15 @@ async function processUserAutoGifts(connection, subUserId, targetDate) {
  */
 async function getUsersWithRecharge(connection, targetDate) {
     try {
-        // 1. 获取当日有平台币消费的子账号
+        // 1. 获取当日有平台币消费的子账号（必须关联有效角色）
         const platformQuery = `
-            SELECT DISTINCT COALESCE(pr.sub_user_id, gc.subuser_id) AS sub_user_id
+            SELECT DISTINCT gc.subuser_id AS sub_user_id
             FROM paymentrecords pr
-            LEFT JOIN gamecharacters gc ON gc.uuid = pr.wuid AND ${paidRoleOwnerAndServer}
+            JOIN gamecharacters gc ON gc.uuid = pr.wuid AND ${paidRoleOwnerAndServer}
             WHERE DATE(pr.created_at) = ?
             AND pr.payment_status IN (3, 4)
             AND (pr.payment_way LIKE '%平台币%')
-            AND COALESCE(pr.sub_user_id, gc.subuser_id) IS NOT NULL
+            AND gc.subuser_id IS NOT NULL
         `;
         
         // 2. 获取当日有微信/支付宝购买礼包的子账号
@@ -995,8 +1015,25 @@ async function main() {
     }
 }
 
-// 执行主函数
-main().catch(error => {
-    logError(`脚本执行异常: ${error.message}`);
-    process.exit(1);
-});
+export {
+    paidRoleOwnerAndServer,
+    buildServerRemarkMatchParams,
+    getRoleDailyConsume,
+    getRoleTotalConsume,
+    getUserRoleTargets,
+    hasRoleReceivedPackage,
+    createAutoGiftRecord,
+    deliverGiftToGame,
+    processUserAutoGifts,
+    getUsersWithRecharge,
+    main
+};
+
+// 仅在作为独立脚本直接运行时执行主函数，便于单元测试导入
+const isMainModule = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+if (isMainModule) {
+    main().catch(error => {
+        logError(`脚本执行异常: ${error.message}`);
+        process.exit(1);
+    });
+}
