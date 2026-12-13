@@ -35,6 +35,10 @@
           <span class="sn-icon">⭐</span>
           <span>权益</span>
         </NuxtLink>
+        <NuxtLink to="/user/recharge-welfare" class="sn-item" :class="{ active: $route.path === '/user/recharge-welfare' }">
+          <span class="sn-icon">🎉</span>
+          <span>充值福利</span>
+        </NuxtLink>
         <NuxtLink to="/user/recharge" class="sn-item" :class="{ active: $route.path === '/user/recharge' }">
           <span class="sn-icon">📋</span>
           <span>充值记录</span>
@@ -167,6 +171,7 @@ const pageTitles = {
   '/user/orders': '购买记录',
   '/user/profile': '个人资料',
   '/user/benefits': '权益中心',
+  '/user/recharge-welfare': '充值福利',
   '/user/card-payment': '购买月卡',
 };
 const pageTitle = computed(() => pageTitles[route.path] || '会员中心');
@@ -175,6 +180,7 @@ const menuItems = [
   { to: '/user/home', label: '首页', emoji: '🏠' },
   { to: '/user/cashier', label: '充值收银台', emoji: '💳' },
   { to: '/user/benefits', label: '权益中心', emoji: '⭐' },
+  { to: '/user/recharge-welfare', label: '充值福利', emoji: '🎉' },
   { to: '/user/recharge', label: '充值记录', emoji: '📋' },
   { to: '/user/mall', label: '礼包商城', emoji: '🎁' },
   { to: '/user/orders', label: '购买记录', emoji: '📦' },

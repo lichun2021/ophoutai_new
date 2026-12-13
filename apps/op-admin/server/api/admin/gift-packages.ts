@@ -151,10 +151,33 @@ async function handleCreateGiftPackage(event: any) {
     game_code = 'hzwqh'
   } = body;
   
-  if (!package_code || !package_name || !price_platform_coins || !gift_items) {
+  if (!package_code || !package_name || !gift_items) {
     throw createError({
       status: 400,
-      message: '缺少必填字段：package_code, package_name, price_platform_coins, gift_items'
+      message: '缺少必填字段：package_code, package_name, gift_items'
+    });
+  }
+
+  const normalizedPlatformPrice = Number(price_platform_coins ?? 0);
+  const normalizedRealMoney = Number(body.price_real_money ?? 0);
+
+  if (category === 'today_recharge_reward') {
+    if (!Number.isFinite(normalizedRealMoney) || normalizedRealMoney <= 0) {
+      throw createError({
+        status: 400,
+        message: '今天充值奖励的现金价格（档位门槛）必须大于0'
+      });
+    }
+    if (!Number.isFinite(normalizedPlatformPrice) || normalizedPlatformPrice < 0) {
+      throw createError({
+        status: 400,
+        message: '平台币价格不能为负数'
+      });
+    }
+  } else if (!Number.isFinite(normalizedPlatformPrice) || normalizedPlatformPrice <= 0) {
+    throw createError({
+      status: 400,
+      message: '缺少必填字段或价格无效：price_platform_coins 必须大于0'
     });
   }
   
@@ -181,8 +204,8 @@ async function handleCreateGiftPackage(event: any) {
     package_code,
     package_name,
     description: description || '',
-    price_platform_coins: Number(price_platform_coins),
-    price_real_money: Number(body.price_real_money) || 0,
+    price_platform_coins: normalizedPlatformPrice,
+    price_real_money: Number.isFinite(normalizedRealMoney) && normalizedRealMoney >= 0 ? normalizedRealMoney : 0,
     gift_items: JSON.stringify(gift_items),
     category,
     icon_url: body.icon_url || '',
@@ -255,6 +278,18 @@ async function handleUpdateGiftPackage(event: any) {
     });
   }
   
+  // 验证今天充值奖励的档位门槛
+  const effectiveCategory = body.category !== undefined ? body.category : existingPackage.category;
+  const effectiveRealMoney = body.price_real_money !== undefined
+    ? Number(body.price_real_money)
+    : Number(existingPackage.price_real_money || 0);
+  if (effectiveCategory === 'today_recharge_reward' && (!Number.isFinite(effectiveRealMoney) || effectiveRealMoney <= 0)) {
+    throw createError({
+      status: 400,
+      message: '今天充值奖励的现金价格（档位门槛）必须大于0'
+    });
+  }
+
   // 验证礼包物品格式（如果有更新）
   if (body.gift_items) {
     const validation = validateGiftItems(body.gift_items);

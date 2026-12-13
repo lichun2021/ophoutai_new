@@ -9,6 +9,25 @@ import { getSystemConfig } from '../utils/systemConfig';
 import { executePaymentBySystemParam } from '../utils/paymentGateways';
 import { requireAuth } from '@quantum/shared/server/utils/jwt';
 
+// 玩家端仅展示/统计最近 3 天内的充值与消费记录
+const PLAYER_HISTORY_DAYS = 3;
+const PLAYER_HISTORY_CONDITION = `created_at >= DATE_SUB(NOW(), INTERVAL ${PLAYER_HISTORY_DAYS} DAY)`;
+const PLAYER_HISTORY_PR_CONDITION = `pr.created_at >= DATE_SUB(NOW(), INTERVAL ${PLAYER_HISTORY_DAYS} DAY)`;
+
+function formatLocalDate(date: Date): string {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+}
+
+function clampPlayerStartDate(startDate?: string): string {
+    const cutoff = new Date();
+    cutoff.setDate(cutoff.getDate() - PLAYER_HISTORY_DAYS);
+    const minStartDate = formatLocalDate(cutoff);
+    return startDate && startDate > minStartDate ? startDate : minStartDate;
+}
+
 // 权限验证辅助函数
 function normalizeClientIp(ip: string): string {
     if (!ip) return '127.0.0.1';
@@ -156,7 +175,11 @@ export const getAvailableGiftPackages = defineEventHandler(async (event) => {
         
         let packages;
         if (category && category !== 'all') {
-            packages = await ExternalGiftPackageModel.getGiftPackagesByCategory(category);
+            if (category === 'today_recharge_reward') {
+                packages = [];
+            } else {
+                packages = await ExternalGiftPackageModel.getGiftPackagesByCategory(category);
+            }
         } else {
             packages = await ExternalGiftPackageModel.getAllActiveGiftPackages();
         }
@@ -186,7 +209,11 @@ export const getPublicGiftPackages = defineEventHandler(async (event) => {
         
         let packages;
         if (category && category !== 'all') {
-            packages = await ExternalGiftPackageModel.getGiftPackagesByCategory(category);
+            if (category === 'today_recharge_reward') {
+                packages = [];
+            } else {
+                packages = await ExternalGiftPackageModel.getGiftPackagesByCategory(category);
+            }
         } else {
             packages = await ExternalGiftPackageModel.getAllActiveGiftPackages();
         }
@@ -213,6 +240,7 @@ export const getGiftPackageCategories = defineEventHandler(async (event) => {
                     WHERE is_active = 1 
                     AND category IS NOT NULL 
                     AND category != '' 
+                    AND category != 'today_recharge_reward'
                     AND (start_time IS NULL OR start_time <= NOW()) 
                     AND (end_time IS NULL OR end_time >= NOW())
                     ORDER BY category`,
@@ -648,9 +676,9 @@ export const getUserPurchaseHistory = defineEventHandler(async (event) => {
             };
         }
 
-        // 获取购买记录
-        const records = await ExternalGiftPackageModel.getUserPurchaseRecords(user.thirdparty_uid!, page, pageSize);
-        const total = await ExternalGiftPackageModel.getUserPurchaseRecordsCount(user.thirdparty_uid!);
+        // 获取购买记录（仅最近 3 天）
+        const records = await ExternalGiftPackageModel.getUserPurchaseRecords(user.thirdparty_uid!, page, pageSize, PLAYER_HISTORY_DAYS);
+        const total = await ExternalGiftPackageModel.getUserPurchaseRecordsCount(user.thirdparty_uid!, PLAYER_HISTORY_DAYS);
 
         return {
             code: 200,
@@ -698,22 +726,25 @@ export const getUserRechargeHistory = defineEventHandler(async (event) => {
         const offset = (page - 1) * pageSize;
 
         // 从PaymentRecords表获取真实充值记录（排除平台币消费，关联 GameCharacters 表获取角色名字）
+        // 仅展示最近 3 天记录
         const records = await sql({
             query: `SELECT pr.*, gc.character_name as role_name
                    FROM PaymentRecords pr
                    LEFT JOIN GameCharacters gc ON pr.role_id = gc.uuid
                    WHERE pr.user_id = ? AND pr.payment_status = 3
                    AND (pr.payment_way NOT LIKE '%平台币%' OR pr.payment_way IS NULL OR pr.payment_way = '')
+                   AND ${PLAYER_HISTORY_PR_CONDITION}
                    ORDER BY pr.created_at DESC
                    LIMIT ?, ?`,
             values: [userId, offset, pageSize],  // ✅ 使用 JWT 中的 userId
         });
 
-        // 获取总数
+        // 获取总数（仅统计最近 3 天）
         const countResult = await sql({
             query: `SELECT COUNT(*) as total FROM PaymentRecords
                    WHERE user_id = ? AND payment_status = 3
-                   AND (payment_way NOT LIKE '%平台币%' OR payment_way IS NULL OR payment_way = '')`,
+                   AND (payment_way NOT LIKE '%平台币%' OR payment_way IS NULL OR payment_way = '')
+                   AND ${PLAYER_HISTORY_CONDITION}`,
             values: [userId],  // ✅ 使用 JWT 中的 userId
         }) as any[];
 
@@ -769,7 +800,8 @@ export const getUserPlatformCoinSpendHistory = defineEventHandler(async (event) 
             'pr.user_id = ?',
             "pr.payment_way = '平台币'",
             'pr.role_id IS NOT NULL',
-            "TRIM(pr.role_id) <> ''"
+            "TRIM(pr.role_id) <> ''",
+            PLAYER_HISTORY_PR_CONDITION
         ];
         const whereValues: any[] = [userId];  // ✅ 使用 JWT 中的 userId
         
@@ -799,7 +831,7 @@ export const getUserPlatformCoinSpendHistory = defineEventHandler(async (event) 
             values: whereValues,
         }) as any[];
         
-        // 获取已完成订单数量
+        // 获取已完成订单数量（仅统计最近 3 天）
         const completedCountResult = await sql({
             query: `SELECT COUNT(*) as completed 
                    FROM PaymentRecords 
@@ -807,7 +839,8 @@ export const getUserPlatformCoinSpendHistory = defineEventHandler(async (event) 
                      AND payment_way = '平台币'
                      AND payment_status = 3
                      AND role_id IS NOT NULL
-                     AND TRIM(role_id) <> ''`,
+                     AND TRIM(role_id) <> ''
+                     AND ${PLAYER_HISTORY_CONDITION}`,
             values: [userId],  // ✅ 修复: user_id → userId
         }) as any[];
         
@@ -818,7 +851,8 @@ export const getUserPlatformCoinSpendHistory = defineEventHandler(async (event) 
                      AND payment_way = '平台币'
                      AND payment_status = 3
                      AND role_id IS NOT NULL
-                     AND TRIM(role_id) <> ''`,
+                     AND TRIM(role_id) <> ''
+                     AND ${PLAYER_HISTORY_CONDITION}`,
             values: [userId],  // ✅ 修复: user_id → userId
         }) as any[];
         
@@ -870,29 +904,32 @@ export const getUserHomeStats = defineEventHandler(async (event) => {
             };
         }
         
-        // 获取累计充值金额（真实充值：排除平台币支付，只统计支付宝、微信等现金充值）
+        // 获取近 3 天充值金额（真实充值：排除平台币支付，只统计支付宝、微信等现金充值）
         const totalRechargeResult = await sql({
             query: `SELECT SUM(amount) as total FROM PaymentRecords
                    WHERE user_id = ? AND payment_status = 3
-                   AND (payment_way NOT LIKE '%平台币%' OR payment_way IS NULL OR payment_way = '')`,
+                   AND (payment_way NOT LIKE '%平台币%' OR payment_way IS NULL OR payment_way = '')
+                   AND ${PLAYER_HISTORY_CONDITION}`,
             values: [userId],  // ✅ 使用 JWT 中的 userId
         }) as any[];
 
         const totalRecharge = totalRechargeResult[0]?.total || 0;
 
-        // 获取购买次数（payment_way是"平台币"且已完成的记录）
+        // 获取近 3 天购买次数（payment_way是"平台币"且已完成的记录）
         const purchaseCountResult = await sql({
             query: `SELECT COUNT(*) as count FROM PaymentRecords
-                   WHERE user_id = ? AND payment_way = '平台币' AND payment_status = 3`,
+                   WHERE user_id = ? AND payment_way = '平台币' AND payment_status = 3
+                   AND ${PLAYER_HISTORY_CONDITION}`,
             values: [userId],
         }) as any[];
 
         const purchaseCount = purchaseCountResult[0]?.count || 0;
 
-        // 获取最近3次购买记录（payment_way是"平台币"的记录）
+        // 获取近 3 天内最近3次购买记录（payment_way是"平台币"的记录）
         const recentOrdersResult = await sql({
             query: `SELECT * FROM PaymentRecords
                    WHERE user_id = ? AND payment_way = '平台币'
+                   AND ${PLAYER_HISTORY_CONDITION}
                    ORDER BY created_at DESC
                    LIMIT 3`,
             values: [userId],
@@ -933,20 +970,22 @@ export const getUserStats = defineEventHandler(async (event) => {
             };
         }
 
-        // 获取累计充值金额（真实充值：排除平台币支付）
+        // 获取近 3 天充值金额（真实充值：排除平台币支付）
         const totalRechargeResult = await sql({
             query: `SELECT SUM(amount) as total FROM PaymentRecords
                    WHERE user_id = ? AND payment_status = 3
-                   AND (payment_way NOT LIKE '%平台币%' OR payment_way IS NULL OR payment_way = '')`,
+                   AND (payment_way NOT LIKE '%平台币%' OR payment_way IS NULL OR payment_way = '')
+                   AND ${PLAYER_HISTORY_CONDITION}`,
             values: [userId],  // ✅ 使用 JWT 中的 userId
         }) as any[];
 
         const totalRecharge = totalRechargeResult[0]?.total || 0;
 
-        // 获取购买次数（使用平台币的消费次数）
+        // 获取近 3 天购买次数（使用平台币的消费次数）
         const purchaseCountResult = await sql({
             query: `SELECT COUNT(*) as count FROM PaymentRecords 
-                   WHERE user_id = ? AND payment_way = '平台币' AND payment_status = 3`,
+                   WHERE user_id = ? AND payment_way = '平台币' AND payment_status = 3
+                   AND ${PLAYER_HISTORY_CONDITION}`,
             values: [userId],  // ✅ 修复: user_id → userId
         }) as any[];
         
@@ -1112,12 +1151,15 @@ export const getPlayerGiftPackageRecords = defineEventHandler(async (event) => {
         const endDate = query.endDate as string;
         const packageType = query.packageType as string || 'all'; // all, purchased, daily, cumulative
 
+        // 玩家端强制限制最近 3 天，忽略早于 3 天前的 startDate
+        const effectiveStartDate = clampPlayerStartDate(startDate);
+
         // 获取礼包购买记录
         const records = await ExternalGiftPackageModel.getPlayerGiftPackageRecords(
             userId,  // ✅ 使用 JWT 中的 userId
             page,
             pageSize,
-            startDate,
+            effectiveStartDate,
             endDate,
             packageType
         );
@@ -1125,7 +1167,7 @@ export const getPlayerGiftPackageRecords = defineEventHandler(async (event) => {
         // 获取总数
         const total = await ExternalGiftPackageModel.getPlayerGiftPackageRecordsCount(
             userId,  // ✅ 使用 JWT 中的 userId
-            startDate,
+            effectiveStartDate,
             endDate,
             packageType
         );
@@ -1141,8 +1183,8 @@ export const getPlayerGiftPackageRecords = defineEventHandler(async (event) => {
                     totalPages: Math.ceil(total / pageSize)
                 },
                 filters: {
-                    user_id,
-                    startDate,
+                    user_id: userId,
+                    startDate: effectiveStartDate,
                     endDate,
                     packageType
                 }

@@ -52,14 +52,14 @@ export type GiftPackagePurchaseRecord = {
 
 // ========== 外部礼包管理 ==========
 
-// 获取所有可用的礼包（排除自动发放类型）
+// 获取所有可用的礼包（排除自动发放及每日充值福利类型）
 export const getAllActiveGiftPackages = async () => {
     const packages = await sql({
         query: `SELECT * FROM ExternalGiftPackages 
                 WHERE is_active = 1 
                 AND (start_time IS NULL OR start_time <= NOW()) 
                 AND (end_time IS NULL OR end_time >= NOW()) 
-                AND category NOT IN ('daily', 'cumulative')
+                AND category NOT IN ('daily', 'cumulative', 'today_recharge_reward')
                 ORDER BY sort_order DESC, created_at DESC`,
     }) as ExternalGiftPackage[];
 
@@ -143,6 +143,11 @@ export const checkUserCanPurchase = async (thirdparty_uid: string, package_id: n
     if (!giftPackage.is_active) {
         console.log(`[限购检查] 失败 - 礼包已下架`);
         return { canPurchase: false, reason: '礼包已下架' };
+    }
+
+    if (giftPackage.category === 'today_recharge_reward') {
+        console.log(`[限购检查] 失败 - 今天充值奖励不可通过商城购买`);
+        return { canPurchase: false, reason: '该礼包为今日充值福利，请前往充值福利页面领取' };
     }
 
     // 检查时间限制

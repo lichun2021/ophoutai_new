@@ -4,7 +4,7 @@
     <div class="page-header mb-6">
       <h1 class="text-2xl font-semibold text-gray-900 mb-4">商城礼包管理</h1>
       <div class="flex flex-wrap gap-2">
-        <UButton @click="showCreateGiftPackageModal = true" color="primary">
+        <UButton @click="openCreateGiftPackageModal" color="primary">
           <UIcon name="i-heroicons-plus" class="w-4 h-4 mr-2" />
           新增礼包
         </UButton>
@@ -94,12 +94,131 @@
     <UModal v-model="showCreateGiftPackageModal" :ui="{ width: 'max-w-4xl' }">
       <UCard>
         <template #header>
-          <h3 class="text-lg font-semibold">
-            {{ editingGiftPackage ? '编辑礼包' : '新增礼包' }}
-          </h3>
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <h3 class="text-lg font-semibold">
+              {{ editingGiftPackage ? '编辑礼包' : '新增礼包' }}
+            </h3>
+            <div v-if="!editingGiftPackage" class="flex items-center gap-2">
+              <span class="text-sm text-gray-500">添加方式：</span>
+              <USelect
+                v-model="createMode"
+                :options="createModeOptions"
+                size="sm"
+                class="w-44"
+              />
+            </div>
+          </div>
         </template>
 
-        <UForm ref="giftPackageForm" :state="giftPackageForm" @submit="submitGiftPackage">
+        <!-- 表格批量上传模式（仅新增礼包时可用） -->
+        <div v-if="!editingGiftPackage && createMode === 'excel'" class="space-y-4">
+          <div class="p-4 bg-blue-50 border border-blue-200 rounded-lg space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h4 class="text-sm font-semibold text-blue-900">第一步：下载表格模板并按说明填写</h4>
+                <p class="text-xs text-blue-700 mt-1">
+                  每行对应一个完整礼包（支持通用礼包、今天充值奖励等全部分类），物品格式如 <code class="px-1 py-0.5 bg-white rounded">10001*10;10002*5</code>。
+                </p>
+              </div>
+              <UButton color="blue" variant="solid" size="sm" @click="downloadImportTemplate">
+                <UIcon name="i-heroicons-arrow-down-tray" class="w-4 h-4 mr-1" />
+                下载表格模板 (.xlsx)
+              </UButton>
+            </div>
+          </div>
+
+          <div class="p-5 border-2 border-dashed border-gray-300 rounded-lg bg-gray-50 text-center space-y-3">
+            <input
+              ref="excelFileInput"
+              type="file"
+              accept=".xlsx,.xls,.csv"
+              class="hidden"
+              @change="handleExcelFileChange"
+            />
+            <div class="flex flex-col items-center gap-2">
+              <UIcon name="i-heroicons-document-arrow-up" class="w-8 h-8 text-gray-400" />
+              <div class="text-sm text-gray-700">
+                <span v-if="importFileName" class="font-medium text-gray-900">已选择文件：{{ importFileName }}</span>
+                <span v-else>第二步：上传填好的 Excel / CSV 表格文件（单次最多 200 个礼包）</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <UButton color="primary" size="sm" @click="triggerExcelFilePicker" :loading="parsingExcel">
+                  <UIcon name="i-heroicons-arrow-up-tray" class="w-4 h-4 mr-1" />
+                  {{ importFileName ? '重新选择文件' : '选择表格文件上传' }}
+                </UButton>
+                <UButton
+                  v-if="importRows.length > 0"
+                  color="gray"
+                  size="sm"
+                  variant="soft"
+                  @click="resetExcelImport"
+                >
+                  清空
+                </UButton>
+              </div>
+            </div>
+          </div>
+
+          <!-- 解析统计与错误提示 -->
+          <div v-if="importRows.length > 0" class="space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2 text-sm">
+              <div class="flex items-center gap-3">
+                <span class="text-gray-700">共解析 <strong>{{ importRows.length }}</strong> 条</span>
+                <UBadge color="green" variant="subtle">通过 {{ importValidCount }} 条</UBadge>
+                <UBadge v-if="importErrorCount > 0" color="red" variant="subtle">异常 {{ importErrorCount }} 条</UBadge>
+              </div>
+              <span v-if="importErrorCount > 0" class="text-xs text-red-600">
+                请先修正表格中的异常行后重新上传
+              </span>
+            </div>
+
+            <div class="max-h-80 overflow-auto border rounded-lg">
+              <table class="min-w-full divide-y divide-gray-200 text-xs">
+                <thead class="bg-gray-100 sticky top-0">
+                  <tr>
+                    <th class="px-3 py-2 text-left font-medium text-gray-600">行号</th>
+                    <th class="px-3 py-2 text-left font-medium text-gray-600">礼包代码</th>
+                    <th class="px-3 py-2 text-left font-medium text-gray-600">礼包名称</th>
+                    <th class="px-3 py-2 text-left font-medium text-gray-600">分类</th>
+                    <th class="px-3 py-2 text-left font-medium text-gray-600">平台币 / 现金(档位)</th>
+                    <th class="px-3 py-2 text-left font-medium text-gray-600">礼包物品</th>
+                    <th class="px-3 py-2 text-left font-medium text-gray-600">校验结果</th>
+                  </tr>
+                </thead>
+                <tbody class="bg-white divide-y divide-gray-100">
+                  <tr
+                    v-for="row in importRows"
+                    :key="row.rowNumber"
+                    :class="row.errors.length > 0 ? 'bg-red-50' : ''"
+                  >
+                    <td class="px-3 py-2 text-gray-500 whitespace-nowrap">第{{ row.rowNumber }}行</td>
+                    <td class="px-3 py-2 font-mono text-gray-800 whitespace-nowrap">{{ row.data.package_code || '-' }}</td>
+                    <td class="px-3 py-2 text-gray-900">{{ row.data.package_name || '-' }}</td>
+                    <td class="px-3 py-2 whitespace-nowrap">{{ CATEGORY_LABEL_MAP[row.data.category] || row.data.category || '-' }}</td>
+                    <td class="px-3 py-2 whitespace-nowrap">
+                      {{ row.data.price_platform_coins }} / {{ row.data.price_real_money }}
+                    </td>
+                    <td class="px-3 py-2 max-w-xs truncate" :title="formatPreviewGiftItems(row.data.gift_items)">
+                      {{ formatPreviewGiftItems(row.data.gift_items) }}
+                    </td>
+                    <td class="px-3 py-2">
+                      <UBadge v-if="row.errors.length === 0" color="green" size="xs">通过</UBadge>
+                      <div v-else class="text-red-600 space-y-0.5">
+                        <div v-for="(err, errIdx) in row.errors" :key="errIdx">{{ err }}</div>
+                      </div>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div v-if="batchServerError" class="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
+            {{ batchServerError }}
+          </div>
+        </div>
+
+        <UForm v-else ref="giftPackageFormRef" :state="giftPackageForm" @submit="submitGiftPackage">
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
             <UFormGroup label="礼包代码" required>
               <UInput v-model="giftPackageForm.package_code" placeholder="礼包代码" />
@@ -109,17 +228,21 @@
               <UInput v-model="giftPackageForm.package_name" placeholder="礼包名称" />
             </UFormGroup>
             
-            <UFormGroup label="平台币价格" required>
-              <UInput v-model.number="giftPackageForm.price_platform_coins" type="number" placeholder="平台币价格" />
+            <UFormGroup :label="giftPackageForm.category === 'today_recharge_reward' ? '平台币价格（可选）' : '平台币价格'" :required="giftPackageForm.category !== 'today_recharge_reward'">
+              <UInput v-model.number="giftPackageForm.price_platform_coins" type="number" :placeholder="giftPackageForm.category === 'today_recharge_reward' ? '福利礼包可填 0' : '平台币价格'" />
             </UFormGroup>
             
-            <UFormGroup label="现金价格">
-              <UInput v-model.number="giftPackageForm.price_real_money" type="number" placeholder="现金价格（展示用）" />
+            <UFormGroup :label="giftPackageForm.category === 'today_recharge_reward' ? '档位门槛（现金价格）' : '现金价格'" :required="giftPackageForm.category === 'today_recharge_reward'">
+              <UInput v-model.number="giftPackageForm.price_real_money" type="number" :placeholder="giftPackageForm.category === 'today_recharge_reward' ? '填档位门槛，与角色今日消费1:1对比' : '现金价格（展示用）'" />
             </UFormGroup>
             
             <UFormGroup label="分类">
-              <USelect v-model="giftPackageForm.category" :options="categoryOptions" />
+              <USelect v-model="giftPackageForm.category" :options="formCategoryOptions" />
             </UFormGroup>
+
+            <div v-if="giftPackageForm.category === 'today_recharge_reward'" class="md:col-span-2 p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-800">
+              说明：「今天充值奖励」仅在玩家后台「充值福利」页面展示领取，不在普通商城售卖。档位门槛取「现金价格」字段并与所选角色今日平台币消费总额 1:1 对比；同档位可配置多个礼包供玩家每日每角色任选其一领取。
+            </div>
             
             <!-- 限时礼包的时间选择器 -->
             <UFormGroup v-if="giftPackageForm.category === 'limited'" label="限时时间" class="md:col-span-2">
@@ -294,7 +417,16 @@
         <template #footer>
           <div class="flex justify-end space-x-2">
             <UButton color="gray" @click="closeGiftPackageModal">取消</UButton>
-            <UButton color="primary" @click="submitGiftPackage" :loading="submitting">
+            <UButton
+              v-if="!editingGiftPackage && createMode === 'excel'"
+              color="primary"
+              @click="submitBatchGiftPackages"
+              :loading="batchSubmitting"
+              :disabled="importRows.length === 0 || importValidCount === 0 || importErrorCount > 0"
+            >
+              确认批量导入 ({{ importValidCount }} 个礼包)
+            </UButton>
+            <UButton v-else color="primary" @click="submitGiftPackage" :loading="submitting">
               {{ editingGiftPackage ? '更新' : '创建' }}
             </UButton>
           </div>
@@ -449,6 +581,11 @@
 import { ref, reactive, onMounted, computed, watch } from 'vue';
 import { useAuthStore } from '~/store/auth';
 import { useDebounceFn } from '@vueuse/core';
+import {
+  buildTemplateWorkbookData,
+  parseGiftPackageRows,
+  type ParsedGiftPackageRow
+} from '~/utils/giftPackageSpreadsheet';
 
 const authStore = useAuthStore();
 const toast = useToast();
@@ -468,6 +605,19 @@ const itemsLoading = ref(false);
 const giftPackages = ref([]);
 const showCreateGiftPackageModal = ref(false);
 const editingGiftPackage = ref(null);
+const createMode = ref<'manual' | 'excel'>('manual');
+const createModeOptions = [
+  { label: '直接填写', value: 'manual' },
+  { label: '上传文件（表格导入）', value: 'excel' }
+];
+const excelFileInput = ref<HTMLInputElement | null>(null);
+const importFileName = ref('');
+const parsingExcel = ref(false);
+const batchSubmitting = ref(false);
+const batchServerError = ref('');
+const importRows = ref<ParsedGiftPackageRow[]>([]);
+const importValidCount = computed(() => importRows.value.filter(r => r.errors.length === 0).length);
+const importErrorCount = computed(() => importRows.value.filter(r => r.errors.length > 0).length);
 
 // 模板礼包选择
 const templatePackagesLoaded = ref(false);
@@ -604,8 +754,11 @@ const categoryOptions = [
   { label: '每日消费', value: 'daily' },
   { label: '累计消费', value: 'cumulative' },
   { label: '限时礼包', value: 'limited' },
-  { label: '限期礼包', value: 'scheduled' }
+  { label: '限期礼包', value: 'scheduled' },
+  { label: '今天充值奖励', value: 'today_recharge_reward' }
 ];
+
+const formCategoryOptions = categoryOptions.filter(opt => opt.value !== '');
 
 const statusOptions = [
   { label: '全部', value: '' },
@@ -646,7 +799,8 @@ const CATEGORY_LABEL_MAP = {
   daily: '每日消费',
   cumulative: '累计消费',
   limited: '限时',
-  scheduled: '限期礼包'
+  scheduled: '限期礼包',
+  today_recharge_reward: '今天充值奖励'
 };
 
 const itemColumns = [
@@ -897,6 +1051,7 @@ function normalizeGiftItems(input) {
 }
 
 const editGiftPackage = (row) => {
+  createMode.value = 'manual';
   editingGiftPackage.value = row;
   const items = normalizeGiftItems(row.gift_items);
   
@@ -1000,9 +1155,166 @@ const submitGiftPackage = async () => {
   }
 };
 
+const formatPreviewGiftItems = (giftItems: Array<{ i: number; a: number }>) => {
+  if (!Array.isArray(giftItems) || giftItems.length === 0) return '-';
+  return giftItems
+    .map(it => {
+      const found = (items.value as any[]).find(x => String(x.id) === String(it.i));
+      const label = found ? (found.cn || found.n) : `ID:${it.i}`;
+      return `${label}×${it.a}`;
+    })
+    .join('、');
+};
+
+const downloadImportTemplate = async () => {
+  try {
+    const XLSX = await import('xlsx');
+    const sampleIds = (items.value as any[]).slice(0, 2).map(it => it.id);
+    const { templateSheetRows, guideSheetRows } = buildTemplateWorkbookData(sampleIds);
+
+    const wb = XLSX.utils.book_new();
+    const wsTemplate = XLSX.utils.aoa_to_sheet(templateSheetRows);
+    wsTemplate['!cols'] = [
+      { wch: 22 }, { wch: 24 }, { wch: 16 }, { wch: 12 }, { wch: 18 },
+      { wch: 28 }, { wch: 30 }, { wch: 10 }, { wch: 10 }, { wch: 10 },
+      { wch: 10 }, { wch: 12 }, { wch: 20 }, { wch: 20 }, { wch: 12 }, { wch: 26 }
+    ];
+    XLSX.utils.book_append_sheet(wb, wsTemplate, '礼包导入模板');
+
+    const wsGuide = XLSX.utils.aoa_to_sheet(guideSheetRows);
+    wsGuide['!cols'] = [{ wch: 24 }, { wch: 16 }, { wch: 80 }];
+    XLSX.utils.book_append_sheet(wb, wsGuide, '填写说明');
+
+    XLSX.writeFile(wb, '礼包批量导入模板.xlsx');
+    toast.add({ title: '模板已下载', description: '请按表头和填写说明录入后上传', color: 'green' });
+  } catch (error) {
+    console.error('生成表格模板失败:', error);
+    toast.add({ title: '模板生成失败', color: 'red' });
+  }
+};
+
+const triggerExcelFilePicker = () => {
+  excelFileInput.value?.click();
+};
+
+const resetExcelImport = () => {
+  importFileName.value = '';
+  importRows.value = [];
+  batchServerError.value = '';
+  if (excelFileInput.value) {
+    excelFileInput.value.value = '';
+  }
+};
+
+const handleExcelFileChange = async (event: Event) => {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+
+  parsingExcel.value = true;
+  batchServerError.value = '';
+  importFileName.value = file.name;
+
+  try {
+    if (items.value.length === 0) {
+      await loadItems();
+    }
+    const XLSX = await import('xlsx');
+    const buffer = await file.arrayBuffer();
+    const workbook = XLSX.read(buffer, { type: 'array' });
+    const firstSheetName = workbook.SheetNames[0];
+    if (!firstSheetName) {
+      throw new Error('表格文件不包含任何工作表');
+    }
+    const worksheet = workbook.Sheets[firstSheetName];
+    const rawRows = XLSX.utils.sheet_to_json<Record<string, any>>(worksheet, { defval: '' });
+    if (rawRows.length === 0) {
+      importRows.value = [];
+      batchServerError.value = '表格中没有解析到数据行，请检查模板内容';
+      return;
+    }
+
+    const validItemIds = new Set<string>((items.value as any[]).map(it => String(it.id)));
+    const parsed = parseGiftPackageRows(rawRows, {
+      validItemIds,
+      defaultGameCode: filters.game_code || 'hzwqh'
+    });
+    importRows.value = parsed.rows;
+    if (parsed.rows.length === 0) {
+      batchServerError.value = '表格中没有有效的礼包数据行';
+    }
+  } catch (error: any) {
+    console.error('解析表格文件失败:', error);
+    importRows.value = [];
+    batchServerError.value = `解析表格失败：${error?.message || '请确认文件格式为 .xlsx / .xls / .csv'}`;
+  } finally {
+    parsingExcel.value = false;
+    input.value = '';
+  }
+};
+
+const submitBatchGiftPackages = async () => {
+  if (importRows.value.length === 0 || importErrorCount.value > 0) return;
+
+  batchSubmitting.value = true;
+  batchServerError.value = '';
+  try {
+    const payloadPackages = importRows.value.map(row => ({
+      rowNumber: row.rowNumber,
+      ...row.data
+    }));
+
+    const response: any = await $fetch('/api/admin/gift-packages/batch', {
+      method: 'POST',
+      body: {
+        packages: payloadPackages,
+        game_code: filters.game_code || 'hzwqh'
+      },
+      headers: {
+        authorization: authStore.id
+      }
+    });
+
+    if (response?.success) {
+      toast.add({
+        title: '批量导入成功',
+        description: response.message || `已导入 ${payloadPackages.length} 个礼包`,
+        color: 'green'
+      });
+      closeGiftPackageModal();
+      loadGiftPackages();
+    }
+  } catch (error: any) {
+    console.error('批量导入礼包失败:', error);
+    const serverErrors = error?.data?.data?.errors;
+    if (Array.isArray(serverErrors) && serverErrors.length > 0) {
+      const errorMap = new Map<number, string[]>();
+      serverErrors.forEach((e: any) => {
+        errorMap.set(Number(e.rowNumber), Array.isArray(e.messages) ? e.messages : [String(e.messages || '校验失败')]);
+      });
+      importRows.value = importRows.value.map(row => ({
+        ...row,
+        errors: errorMap.has(row.rowNumber) ? errorMap.get(row.rowNumber)! : row.errors
+      }));
+    }
+    batchServerError.value = error?.data?.message || error?.message || '批量导入失败';
+  } finally {
+    batchSubmitting.value = false;
+  }
+};
+
+const openCreateGiftPackageModal = () => {
+  editingGiftPackage.value = null;
+  createMode.value = 'manual';
+  resetExcelImport();
+  showCreateGiftPackageModal.value = true;
+};
+
 const closeGiftPackageModal = () => {
   showCreateGiftPackageModal.value = false;
   editingGiftPackage.value = null;
+  createMode.value = 'manual';
+  resetExcelImport();
   Object.assign(giftPackageForm, {
     package_code: '',
     package_name: '',
