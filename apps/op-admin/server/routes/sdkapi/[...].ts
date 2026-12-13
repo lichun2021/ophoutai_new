@@ -354,8 +354,9 @@ router.post('/game/order', withSignAndLogging(PaymentCtrl.getGameOrder, '游戏�
 /**
  * 获取用户token（快速注册）
  * @route GET /sdkapi/user/token
+ * @deprecated 已下线，统一通过 user-center /api/user/register 注册
  */
-router.get('/user/token', withSignAndLogging(UserCtrl.quickreg, 'SDK 获取用户token'));
+// router.get('/user/token', withSignAndLogging(UserCtrl.quickreg, 'SDK 获取用户token'));
 
 /**
  * 检查用户
@@ -390,8 +391,9 @@ router.post('/user/reg', withSignAndLogging(UserCtrl.updateSubUserWuid, 'SDK 在
 /**
  * 用户注册接口
  * @route POST /sdkapi/user/register
+ * @deprecated 已下线，统一通过 user-center /api/user/register 注册
  */
-router.post('/user/register', withSignAndLogging(UserCtrl.register, 'SDK 用户注册接口'));
+// router.post('/user/register', withSignAndLogging(UserCtrl.register, 'SDK 用户注册接口'));
 
 
 /**

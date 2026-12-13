@@ -769,9 +769,9 @@ router.get('/admin/ltv-trend', adminWrap(AdminCtrl.getLTVTrendData, 'LTV趋势�
 /**
  * 第三方会发来的token 只有不存在的时候有用
  * @route GET /api/user/token
- * @returns {Object} 快速注册结果
+ * @deprecated 已下线，统一通过 user-center /api/user/register 注册
  */
-router.get('/user/token', defineEventHandler(UserCtrl.quickreg));
+// router.get('/user/token', defineEventHandler(UserCtrl.quickreg));
 
 /**
  * 用户检查接口
@@ -823,7 +823,8 @@ router.post('/user/reg', withLogging(UserCtrl.updateSubUserWuid, '在子帐户�
  */
 router.get('/user/check-channel', defineEventHandler(UserCtrl.checkChannelStatus));
 
-router.post('/user/register', withLogging(UserCtrl.register, '用户注册接口'));
+// @deprecated 已下线，统一通过 user-center /api/user/register 注册
+// router.post('/user/register', withLogging(UserCtrl.register, '用户注册接口'));
 
 /**
  * 封号/解封用户接口（超级管理员专用）

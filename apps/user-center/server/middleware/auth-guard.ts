@@ -43,8 +43,6 @@ export default defineEventHandler(async (event) => {
       // Google 2FA 绑定（对外开放以便初始化流程）
       path === '/api/admin/2fa/generate' ||
       path === '/api/admin/2fa/confirm' ||
-      // 第三方 token 下发（外部触发的快速注册）
-      path === '/api/user/token' ||
       // CDK 兑换（对外开放）
       path === '/api/client/cdk/redeem' ||
       // CDK 服务器列表（对外开放，用于CDK页拉取区服）
