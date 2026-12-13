@@ -537,7 +537,7 @@ export function buildTemplateWorkbookData(sampleItemIds?: Array<number | string>
       0,
       500,
       sampleItems,
-      '今日消费满500可领取（同档位多选一）',
+      '今日现金消费满500元可领取（每档每日每账号限领1次，自选角色发放）',
       100,
       '是',
       '否',
@@ -578,7 +578,7 @@ export function buildTemplateWorkbookData(sampleItemIds?: Array<number | string>
       '支持填中文名或代码：通用礼包(general)、英雄超武(hero_super_weapon)、每日必买(daily_recharge)、每日消费(daily)、累计消费(cumulative)、限时礼包(limited)、限期礼包(scheduled)、今天充值奖励(today_recharge_reward)'
     ],
     ['平台币价格', '非福利类必填', '普通商城礼包必填且>0；分类为“今天充值奖励”时可填0'],
-    ['现金价格(档位门槛)', '今天充值奖励必填', '分类为“今天充值奖励”时表示档位门槛（与角色今日平台币消费总额1:1对比），例如填500表示满500可领'],
+    ['现金价格(档位门槛)', '今天充值奖励必填', '分类为“今天充值奖励”时表示档位门槛（单位：元，按账号今日实际现金消费总额达标领取），例如填500表示今日现金满500元可领'],
     ['礼包物品*', '必填', '格式为 物品ID*数量，多个物品用英文分号 ; 分隔，例如 10001*10;10002*5（每个礼包1~10个物品，ID须存在于“物品配置”）'],
     ['描述', '选填', '礼包简介'],
     ['排序权重', '选填', '数字越大越靠前，默认0'],

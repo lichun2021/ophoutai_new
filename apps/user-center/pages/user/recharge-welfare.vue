@@ -1,229 +1,228 @@
 <template>
-  <div class="welfare-page">
-    <!-- 角色选择卡片 -->
-    <section class="panel-card character-card">
-      <div class="panel-head">
-        <div>
-          <h2 class="panel-title">选择领奖角色</h2>
-          <p class="panel-sub">按所选角色今日平台币消费计算档位，各角色每日独立限领</p>
-        </div>
-        <button class="refresh-pill" :disabled="loading" @click="refreshStatus">
-          <UIcon name="i-heroicons-arrow-path" class="w-4 h-4" :class="{ 'animate-spin': loading }" />
-          <span>刷新</span>
-        </button>
-      </div>
+  <div class="welfare-shell">
+    <!-- 主表单卡片（参照简洁表单交互） -->
+    <section class="welfare-card">
+      <header class="card-banner">
+        <span class="banner-title">充值福利</span>
+        <span class="banner-date">{{ claimDate || '-' }}</span>
+      </header>
 
-      <div v-if="characters.length > 0" class="character-picker">
-        <USelectMenu
-          v-model="selectedCharacterKey"
-          :options="characterSelectOptions"
-          value-attribute="value"
-          option-attribute="label"
-          placeholder="请选择接收奖励的角色"
-          class="character-select"
-          @update:model-value="onCharacterChange"
-        >
-          <template #label>
-            {{ characterSelectOptions.find(o => o.value === selectedCharacterKey)?.label || '请选择接收奖励的角色' }}
-          </template>
-        </USelectMenu>
-      </div>
-
-      <div v-else-if="!loading" class="empty-inline">
-        <span>暂无可用游戏角色，请先登录游戏创建角色后再来领取福利。</span>
-      </div>
-
-      <div class="warning-strip">
-        <UIcon name="i-heroicons-exclamation-triangle" class="w-4 h-4 shrink-0" />
-        <span>请仔细核对角色与区服，领取后奖励将通过游戏邮件直接发放到该角色，同档位每日仅可领取一次。</span>
-      </div>
-    </section>
-
-    <!-- 今日消费进度总览 -->
-    <section class="hero-card">
-      <div class="hero-top">
-        <div>
-          <p class="hero-label">
-            {{ selectedCharacter ? `${selectedCharacter.server_name} · ${selectedCharacter.character_name}` : '请先选择角色' }}
-            <span class="date-chip">{{ claimDate || '-' }}</span>
-          </p>
-          <div class="hero-spend-row">
-            <img src="/logo-warm.svg" alt="平台币" class="hero-coin" />
-            <span class="hero-spend">{{ formatAmount(todaySpend) }}</span>
-            <span class="hero-unit">今日消费（平台币）</span>
-          </div>
-        </div>
-      </div>
-
-      <div class="summary-chips">
-        <div class="summary-chip">
-          <span class="chip-num">{{ summary.totalTiers }}</span>
-          <span class="chip-label">活动档位</span>
-        </div>
-        <div class="summary-chip highlight">
-          <span class="chip-num">{{ summary.claimableTiers }}</span>
-          <span class="chip-label">可领取</span>
-        </div>
-        <div class="summary-chip">
-          <span class="chip-num">{{ summary.claimedTiers }}</span>
-          <span class="chip-label">今日已领</span>
-        </div>
-      </div>
-
-      <p class="rule-note">
-        规则：角色今日平台币消费满对应档位即可领取，多档达标可逐档领取；同一档位若有多个礼包，每日每角色任选其一领取。
-      </p>
-    </section>
-
-    <!-- 加载中 -->
-    <div v-if="loading && tiers.length === 0" class="center-card">
-      <UIcon name="i-heroicons-arrow-path" class="w-8 h-8 animate-spin" style="color: var(--primary)" />
-      <p>正在加载今日充值福利...</p>
-    </div>
-
-    <!-- 空状态 -->
-    <div v-else-if="tiers.length === 0" class="center-card">
-      <span class="empty-emoji">🎁</span>
-      <h3>暂无今日充值福利</h3>
-      <p>当前未配置启用的「今天充值奖励」档位，请稍后再来查看</p>
-    </div>
-
-    <!-- 档位列表 -->
-    <section v-else class="tiers-list">
-      <div
-        v-for="tier in tiers"
-        :key="tier.tierKey"
-        class="tier-card"
-        :class="[`status-${tier.status}`]"
-      >
-        <div class="tier-header">
-          <div class="tier-title-wrap">
-            <span class="tier-badge">满 {{ formatAmount(tier.tierAmount) }} 档</span>
-            <span v-if="tier.isMultiChoice" class="choice-tag">同档位任选 1 个</span>
-          </div>
-          <span class="status-pill" :class="`pill-${tier.status}`">
-            <template v-if="tier.status === 'claimable'">可领取</template>
-            <template v-else-if="tier.status === 'claimed'">今日已领</template>
-            <template v-else-if="tier.status === 'delivering'">发放确认中</template>
-            <template v-else>
-              {{ selectedCharacter ? `还差 ${formatAmount(tier.remainingAmount)}` : '未达标' }}
-            </template>
-          </span>
+      <div class="card-body">
+        <div class="sub-hero">
+          <span class="sub-hero-badge">¥</span>
+          <h2 class="sub-hero-title">今日充值奖励</h2>
         </div>
 
-        <!-- 进度条 -->
-        <div v-if="selectedCharacter && tier.status !== 'claimed'" class="tier-progress-wrap">
-          <div class="tier-progress-track">
-            <div class="tier-progress-fill" :style="{ width: `${tier.progressPercent}%` }"></div>
-          </div>
-          <span class="tier-progress-text">
-            {{ formatAmount(Math.min(todaySpend, tier.tierAmount)) }} / {{ formatAmount(tier.tierAmount) }}
-          </span>
-        </div>
-
-        <!-- 档位内礼包卡片 -->
-        <div class="packages-grid" :class="{ single: tier.packages.length === 1 }">
-          <div
-            v-for="pkg in tier.packages"
-            :key="pkg.id"
-            class="pkg-card"
-            :class="{
-              selectable: tier.status === 'claimable' && tier.isMultiChoice && !!selectedCharacter,
-              selected: tier.status === 'claimable' && selectedPackageByTier[tier.tierKey] === pkg.id,
-              'claimed-pick': pkg.is_claimed_package,
-              'claimed-other': (tier.status === 'claimed' || tier.status === 'delivering') && !pkg.is_claimed_package
-            }"
-            @click="selectPackageInTier(tier, pkg)"
+        <!-- 1. 分区 -->
+        <div class="form-field">
+          <label class="field-label">分区</label>
+          <USelectMenu
+            v-if="serverOptions.length > 0"
+            v-model="selectedServerId"
+            :options="serverOptions"
+            value-attribute="value"
+            option-attribute="label"
+            placeholder="请选择分区"
+            size="lg"
+            @update:model-value="onServerChange"
           >
-            <div class="pkg-top">
-              <img
-                :src="pkg.icon_url || '/default-gift.svg'"
-                :alt="pkg.package_name"
-                class="pkg-icon"
-                @error="handleImageError"
-              />
-              <div class="pkg-info">
-                <div class="pkg-name-row">
-                  <h4 class="pkg-name">{{ pkg.package_name }}</h4>
-                  <span v-if="pkg.is_claimed_package" class="picked-badge">✓ 已选领取</span>
-                  <span
-                    v-else-if="tier.status === 'claimable' && tier.isMultiChoice && selectedCharacter"
-                    class="radio-indicator"
-                    :class="{ checked: selectedPackageByTier[tier.tierKey] === pkg.id }"
-                  ></span>
-                </div>
-                <p v-if="pkg.description" class="pkg-desc">{{ pkg.description }}</p>
-              </div>
-            </div>
-
-            <!-- 物品明细 -->
-            <div v-if="pkg.gift_items && pkg.gift_items.length > 0" class="items-wrap">
-              <span
-                v-for="(item, idx) in pkg.gift_items"
-                :key="`${pkg.id}-${idx}`"
-                class="item-chip"
-              >
-                {{ item.name || `物品${item.i}` }} ×{{ item.a }}
-              </span>
-            </div>
+            <template #label>
+              {{ serverOptions.find(s => s.value === selectedServerId)?.label || '请选择分区' }}
+            </template>
+          </USelectMenu>
+          <div v-else class="readonly-input muted">
+            {{ loading ? '正在加载分区...' : '暂无可用分区（请先进入游戏创建角色）' }}
           </div>
         </div>
 
-        <!-- 档位操作区 -->
-        <div class="tier-footer">
-          <template v-if="!selectedCharacter">
-            <span class="footer-note">请先在上方选择接收奖励的角色</span>
-          </template>
-          <template v-else-if="tier.status === 'claimed'">
-            <span class="footer-claimed">
-              今日已领取：<strong>{{ tier.claimedPackageName || '该档位礼包' }}</strong>
-            </span>
-          </template>
-          <template v-else-if="tier.status === 'delivering'">
-            <span class="footer-delivering">
-              正在向角色邮箱发放「{{ tier.claimedPackageName || '该档位礼包' }}」，请稍后查看游戏邮件
-            </span>
-          </template>
-          <template v-else-if="tier.status === 'locked'">
-            <span class="footer-note">
-              当前角色今日还差 <strong>{{ formatAmount(tier.remainingAmount) }}</strong> 平台币消费即可领取
-            </span>
-            <button class="secondary-btn" @click="goToMall">去商城看看</button>
-          </template>
-          <template v-else>
-            <span class="footer-note">
-              <template v-if="tier.isMultiChoice">
-                <template v-if="getSelectedPackageForTier(tier)">
-                  已选择：<strong>{{ getSelectedPackageForTier(tier)?.package_name }}</strong>
+        <!-- 2. 账号 -->
+        <div class="form-field">
+          <label class="field-label">账号</label>
+          <div class="input-with-btn">
+            <div class="readonly-input">{{ accountName }}</div>
+            <button type="button" class="side-btn" :disabled="loading" @click="refreshStatus">
+              {{ loading ? '获取中' : '刷新' }}
+            </button>
+          </div>
+        </div>
+
+        <!-- 3. 角色 -->
+        <div class="form-field">
+          <label class="field-label">角色</label>
+          <USelectMenu
+            v-if="charactersInSelectedServer.length > 0"
+            v-model="selectedCharacterUuid"
+            :options="roleOptions"
+            value-attribute="value"
+            option-attribute="label"
+            placeholder="请选择接收奖励的角色"
+            size="lg"
+            @update:model-value="onCharacterChange"
+          >
+            <template #label>
+              {{ roleOptions.find(r => r.value === selectedCharacterUuid)?.label || '请选择接收奖励的角色' }}
+            </template>
+          </USelectMenu>
+          <div v-else class="readonly-input muted">
+            {{ loading ? '正在加载角色...' : '当前分区暂无角色，请先创建游戏角色' }}
+          </div>
+        </div>
+
+        <!-- 4. 今日现金消费金额 -->
+        <div class="form-field">
+          <label class="field-label">今日现金充值 / 消费金额</label>
+          <div class="input-with-btn">
+            <div class="readonly-input amount-input">
+              <span class="amount-num">¥{{ formatMoney(todaySpend) }}</span>
+              <span class="amount-tag">可领 {{ summary.claimableTiers }} 档 · 已领 {{ summary.claimedTiers }} 档</span>
+            </div>
+            <button type="button" class="side-btn" :disabled="loading" @click="refreshStatus">
+              获取
+            </button>
+          </div>
+        </div>
+
+        <!-- 5. 奖励选择（分类 + 档位礼包下拉 + 物品预览框） -->
+        <div class="form-field">
+          <label class="field-label">奖励</label>
+
+          <div class="readonly-input category-box">
+            <span>今日充值奖励</span>
+            <span class="category-tip">按今日现金消费达标领取，每档每日限领 1 次</span>
+          </div>
+
+          <div class="package-select-wrap">
+            <USelectMenu
+              v-if="packageDropdownOptions.length > 0"
+              v-model="selectedPackageId"
+              :options="packageDropdownOptions"
+              value-attribute="value"
+              option-attribute="label"
+              placeholder="请选择要领取的档位礼包"
+              size="lg"
+            >
+              <template #label>
+                {{ packageDropdownOptions.find(o => o.value === selectedPackageId)?.label || '请选择要领取的档位礼包' }}
+              </template>
+            </USelectMenu>
+            <div v-else class="readonly-input muted">
+              {{ loading ? '正在加载奖励列表...' : '当前暂无启用的今日充值奖励礼包' }}
+            </div>
+          </div>
+
+          <!-- 物品内容预览框（对照参考图灰色预览区） -->
+          <div class="reward-preview-box">
+            <template v-if="selectedPackageEntry">
+              <div class="preview-items-text">
+                {{ formatItemsInline(selectedPackageEntry.pkg.gift_items) }}
+              </div>
+              <p v-if="selectedPackageEntry.pkg.description" class="preview-desc">
+                {{ selectedPackageEntry.pkg.description }}
+              </p>
+              <div class="preview-status-line" :class="`st-${selectedPackageEntry.tier.status}`">
+                <template v-if="selectedPackageEntry.tier.status === 'claimable'">
+                  已达标（满 ¥{{ formatTier(selectedPackageEntry.tier.tierAmount) }} 档）
+                  <span v-if="selectedPackageEntry.tier.isMultiChoice">· 同档位多个礼包任选其一</span>
+                </template>
+                <template v-else-if="selectedPackageEntry.tier.status === 'claimed'">
+                  今日已领取该档位「{{ selectedPackageEntry.tier.claimedPackageName }}」
+                  <span v-if="selectedPackageEntry.tier.claimedRoleName">
+                    （已发放到：{{ selectedPackageEntry.tier.claimedServerName || '' }} · {{ selectedPackageEntry.tier.claimedRoleName }}）
+                  </span>
+                </template>
+                <template v-else-if="selectedPackageEntry.tier.status === 'delivering'">
+                  该档位奖励正在发放确认中，请稍后前往游戏邮箱查收
                 </template>
                 <template v-else>
-                  请点击上方任意一个礼包后再领取
+                  未达标：满 ¥{{ formatTier(selectedPackageEntry.tier.tierAmount) }} 可领，今日还差 ¥{{ formatMoney(selectedPackageEntry.tier.remainingAmount) }}
                 </template>
-              </template>
-              <template v-else>
-                已达标，可立即领取到所选角色邮箱
-              </template>
+              </div>
+            </template>
+            <template v-else>
+              <span class="preview-placeholder">选择档位礼包后在此查看包含的物品明细</span>
+            </template>
+          </div>
+        </div>
+
+        <!-- 核对提醒 -->
+        <div class="warning-strip">
+          <UIcon name="i-heroicons-exclamation-triangle" class="w-4 h-4 shrink-0" />
+          <span>领取后将直接发送到上方所选分区和角色的游戏邮箱；每档每日每账号限领 1 次，领取后不可更改收货角色。</span>
+        </div>
+
+        <!-- 主操作按钮 -->
+        <div class="submit-row">
+          <button
+            type="button"
+            class="claim-btn"
+            :disabled="!canSubmitClaim || claiming"
+            @click="openClaimConfirm"
+          >
+            {{ claimButtonText }}
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 下方全部档位进度一览（方便一眼看全所有档位，点击快速选中） -->
+    <section v-if="tiers.length > 0" class="overview-card">
+      <div class="overview-head">
+        <h3>今日档位进度一览</h3>
+        <span class="overview-sub">点击任意档位或礼包可快速选中</span>
+      </div>
+
+      <div class="tier-rows">
+        <div
+          v-for="tier in tiers"
+          :key="tier.tierKey"
+          class="tier-row"
+          :class="{ active: selectedPackageEntry?.tier.tierKey === tier.tierKey, [`row-${tier.status}`]: true }"
+          @click="quickSelectTier(tier)"
+        >
+          <div class="tier-row-top">
+            <div class="tier-row-left">
+              <span class="tier-amount-tag">满 ¥{{ formatTier(tier.tierAmount) }}</span>
+              <span v-if="tier.isMultiChoice" class="tier-multi-tag">多选一</span>
+            </div>
+            <span class="tier-status-badge" :class="`badge-${tier.status}`">
+              <template v-if="tier.status === 'claimable'">可领取</template>
+              <template v-else-if="tier.status === 'claimed'">今日已领</template>
+              <template v-else-if="tier.status === 'delivering'">发放中</template>
+              <template v-else>差 ¥{{ formatMoney(tier.remainingAmount) }}</template>
             </span>
-            <UButton
-              color="primary"
-              size="md"
-              :disabled="!getSelectedPackageForTier(tier) || claiming"
-              @click="openClaimConfirm(tier)"
+          </div>
+
+          <div class="tier-pkg-pills">
+            <button
+              v-for="pkg in tier.packages"
+              :key="pkg.id"
+              type="button"
+              class="pkg-pill"
+              :class="{
+                selected: selectedPackageId === pkg.id,
+                claimed: pkg.is_claimed_package
+              }"
+              @click.stop="selectedPackageId = pkg.id"
             >
-              {{ tier.isMultiChoice ? '领取选中礼包' : '立即领取' }}
-            </UButton>
-          </template>
+              {{ pkg.package_name }}
+              <span v-if="pkg.is_claimed_package"> ✓</span>
+            </button>
+          </div>
+
+          <div v-if="tier.status === 'claimed' && tier.claimedRoleName" class="tier-claimed-meta">
+            已发放至：{{ tier.claimedServerName || '' }} · {{ tier.claimedRoleName }}
+          </div>
         </div>
       </div>
     </section>
 
     <!-- 领取确认弹窗 -->
     <UModal v-model="showConfirmModal">
-      <UCard v-if="pendingClaim">
+      <UCard v-if="selectedPackageEntry && selectedCharacter">
         <template #header>
           <div class="modal-header">
-            <h3 class="modal-title">确认领取今日充值福利</h3>
-            <button class="modal-close" @click="showConfirmModal = false">
+            <h3 class="modal-title">确认领取今日充值奖励</h3>
+            <button type="button" class="modal-close" @click="showConfirmModal = false">
               <UIcon name="i-heroicons-x-mark" class="w-5 h-5" />
             </button>
           </div>
@@ -231,24 +230,26 @@
 
         <div class="confirm-body">
           <div class="confirm-row">
+            <span class="confirm-key">接收分区</span>
+            <span class="confirm-val">{{ selectedCharacter.server_name }}</span>
+          </div>
+          <div class="confirm-row">
             <span class="confirm-key">接收角色</span>
-            <span class="confirm-val">
-              {{ selectedCharacter?.server_name }} · {{ selectedCharacter?.character_name }}
-            </span>
+            <span class="confirm-val strong">{{ selectedCharacter.character_name }}</span>
           </div>
           <div class="confirm-row">
-            <span class="confirm-key">领取档位</span>
-            <span class="confirm-val">满 {{ formatAmount(pendingClaim.tier.tierAmount) }} 档</span>
+            <span class="confirm-key">奖励档位</span>
+            <span class="confirm-val">满 ¥{{ formatTier(selectedPackageEntry.tier.tierAmount) }} 档</span>
           </div>
           <div class="confirm-row">
-            <span class="confirm-key">选择礼包</span>
-            <span class="confirm-val strong">{{ pendingClaim.pkg.package_name }}</span>
+            <span class="confirm-key">礼包名称</span>
+            <span class="confirm-val strong">{{ selectedPackageEntry.pkg.package_name }}</span>
           </div>
 
           <div class="confirm-items-box">
             <p class="confirm-items-title">礼包物品明细</p>
             <ul class="confirm-items-list">
-              <li v-for="(item, idx) in pendingClaim.pkg.gift_items" :key="idx">
+              <li v-for="(item, idx) in selectedPackageEntry.pkg.gift_items" :key="idx">
                 <span>{{ item.name || `物品${item.i}` }}</span>
                 <span class="qty">×{{ item.a }}</span>
               </li>
@@ -256,7 +257,7 @@
           </div>
 
           <div class="confirm-warn">
-            确认后将立即发送到该角色的游戏邮箱。同一角色每天每档仅限领取 1 次，领取后无法更换或撤回。
+            确认后将通过游戏邮件发送到该角色。本账号今日该档位仅可领取 1 次，领取后无法更换或撤回。
           </div>
         </div>
 
@@ -266,7 +267,7 @@
               取消
             </UButton>
             <UButton color="primary" :loading="claiming" @click="confirmClaim">
-              确认领取
+              确认发放
             </UButton>
           </div>
         </template>
@@ -283,7 +284,8 @@ import { useTips } from '@/composables/useTips';
 
 definePageMeta({ middleware: 'auth', layout: 'user' });
 
-const STORAGE_CHAR_KEY = 'welfare_selected_character_key';
+const STORAGE_SERVER_KEY = 'welfare_selected_server_id';
+const STORAGE_CHAR_KEY = 'welfare_selected_character_uuid';
 
 const router = useRouter();
 const authStore = useAuthStore();
@@ -292,8 +294,8 @@ const tips = useTips();
 const loading = ref(false);
 const claiming = ref(false);
 const claimDate = ref('');
+const accountName = ref('');
 const characters = ref([]);
-const selectedCharacterKey = ref('');
 const todaySpend = ref(0);
 const tiers = ref([]);
 const summary = ref({
@@ -303,58 +305,150 @@ const summary = ref({
   claimedTiers: 0
 });
 
-const selectedPackageByTier = ref({});
+const selectedServerId = ref(null);
+const selectedCharacterUuid = ref('');
+const selectedPackageId = ref(null);
 const showConfirmModal = ref(false);
-const pendingClaim = ref(null);
 
-const getCharacterKey = (c) => (c ? `${c.server_id}:${c.uuid}` : '');
+// 分区下拉选项（按账号已有角色去重）
+const serverOptions = computed(() => {
+  const map = new Map();
+  for (const c of characters.value) {
+    if (!map.has(c.server_id)) {
+      map.set(c.server_id, c.server_name || `区服 ${c.server_id}`);
+    }
+  }
+  return [...map.entries()].map(([value, label]) => ({ value, label }));
+});
 
-const characterSelectOptions = computed(() =>
-  characters.value.map(c => ({
-    value: getCharacterKey(c),
-    label: `${c.server_name} · ${c.character_name}${c.character_level ? ` (Lv.${c.character_level})` : ''}`
+// 当前分区下的角色列表
+const charactersInSelectedServer = computed(() =>
+  characters.value.filter(c => Number(c.server_id) === Number(selectedServerId.value))
+);
+
+const roleOptions = computed(() =>
+  charactersInSelectedServer.value.map(c => ({
+    value: c.uuid,
+    label: `${c.character_name}${c.character_level ? ` (Lv.${c.character_level})` : ''}`
   }))
 );
 
 const selectedCharacter = computed(() =>
-  characters.value.find(c => getCharacterKey(c) === selectedCharacterKey.value) || null
+  charactersInSelectedServer.value.find(c => c.uuid === selectedCharacterUuid.value) || null
 );
 
-const formatAmount = (val) => {
+// 拍平全部档位礼包用于下拉选择
+const flatPackageEntries = computed(() => {
+  const list = [];
+  for (const tier of tiers.value) {
+    for (const pkg of tier.packages || []) {
+      list.push({ tier, pkg });
+    }
+  }
+  return list;
+});
+
+const packageDropdownOptions = computed(() =>
+  flatPackageEntries.value.map(({ tier, pkg }) => {
+    let statusPrefix = '未达标';
+    if (tier.status === 'claimable') statusPrefix = '可领取';
+    else if (tier.status === 'claimed') statusPrefix = pkg.is_claimed_package ? '已领取' : '同档已领';
+    else if (tier.status === 'delivering') statusPrefix = '发放中';
+    return {
+      value: pkg.id,
+      label: `【${statusPrefix}】满¥${formatTier(tier.tierAmount)} · ${pkg.package_name}`
+    };
+  })
+);
+
+const selectedPackageEntry = computed(() =>
+  flatPackageEntries.value.find(entry => entry.pkg.id === selectedPackageId.value) || null
+);
+
+const canSubmitClaim = computed(() => {
+  if (!selectedCharacter.value || !selectedPackageEntry.value) return false;
+  return selectedPackageEntry.value.tier.status === 'claimable';
+});
+
+const claimButtonText = computed(() => {
+  if (claiming.value) return '发放中...';
+  if (!selectedCharacter.value) return '请先选择分区与角色';
+  if (!selectedPackageEntry.value) return '请选择奖励礼包';
+  const status = selectedPackageEntry.value.tier.status;
+  if (status === 'claimed') return '该档位今日已领取';
+  if (status === 'delivering') return '奖励发放确认中';
+  if (status === 'locked') {
+    return `今日现金消费还差 ¥${formatMoney(selectedPackageEntry.value.tier.remainingAmount)}`;
+  }
+  return '领取奖励';
+});
+
+const formatMoney = (val) => {
+  const num = Number(val || 0);
+  if (!Number.isFinite(num)) return '0.00';
+  return num.toFixed(2);
+};
+
+const formatTier = (val) => {
   const num = Number(val || 0);
   if (!Number.isFinite(num)) return '0';
   return Number.isInteger(num) ? String(num) : num.toFixed(2);
 };
 
-const handleImageError = (event) => {
-  event.target.src = '/default-gift.svg';
+const formatItemsInline = (items) => {
+  if (!Array.isArray(items) || items.length === 0) return '暂无物品配置';
+  return items.map(it => `${it.name || `物品${it.i}`} x ${it.a}`).join('   ');
 };
 
-const goToMall = () => router.push('/user/mall');
+const syncDefaultSelections = () => {
+  // 1. 恢复或默认选中分区与角色
+  if (serverOptions.value.length > 0) {
+    let savedSid = null;
+    try {
+      const raw = localStorage.getItem(STORAGE_SERVER_KEY);
+      if (raw) savedSid = Number(raw);
+    } catch {}
 
-const syncDefaultSingleTierSelections = (tierList) => {
-  const next = { ...selectedPackageByTier.value };
-  for (const tier of tierList) {
-    if (tier.packages.length === 1) {
-      next[tier.tierKey] = tier.packages[0].id;
-    } else if (next[tier.tierKey] && !tier.packages.some(p => p.id === next[tier.tierKey])) {
-      delete next[tier.tierKey];
+    const currentValid = serverOptions.value.some(s => s.value === selectedServerId.value);
+    if (!currentValid) {
+      const matched = serverOptions.value.find(s => s.value === savedSid) || serverOptions.value[0];
+      selectedServerId.value = matched.value;
     }
+
+    const roles = charactersInSelectedServer.value;
+    if (roles.length > 0) {
+      let savedUuid = '';
+      try { savedUuid = localStorage.getItem(STORAGE_CHAR_KEY) || ''; } catch {}
+      const roleValid = roles.some(r => r.uuid === selectedCharacterUuid.value);
+      if (!roleValid) {
+        const matchedRole = roles.find(r => r.uuid === savedUuid) || roles[0];
+        selectedCharacterUuid.value = matchedRole.uuid;
+      }
+    } else {
+      selectedCharacterUuid.value = '';
+    }
+  } else {
+    selectedServerId.value = null;
+    selectedCharacterUuid.value = '';
   }
-  selectedPackageByTier.value = next;
+
+  // 2. 默认选中第一个「可领取」礼包，若无则保留已选项或选第一个礼包
+  const entries = flatPackageEntries.value;
+  if (entries.length === 0) {
+    selectedPackageId.value = null;
+    return;
+  }
+  const hasCurrent = entries.some(e => e.pkg.id === selectedPackageId.value);
+  if (!hasCurrent) {
+    const firstClaimable = entries.find(e => e.tier.status === 'claimable');
+    selectedPackageId.value = (firstClaimable || entries[0]).pkg.id;
+  }
 };
 
-const loadStatus = async (charOverride = null) => {
+const loadStatus = async () => {
   loading.value = true;
   try {
-    const targetChar = charOverride || selectedCharacter.value;
-    const query = {};
-    if (targetChar) {
-      query.character_uuid = targetChar.uuid;
-      query.server_id = targetChar.server_id;
-    }
-
-    const res = await $fetch('/api/client/recharge-welfare/status', { query });
+    const res = await $fetch('/api/client/recharge-welfare/status');
     if (res?.code !== 200 || !res?.data) {
       tips.error(res?.message || '获取充值福利失败');
       return;
@@ -362,6 +456,7 @@ const loadStatus = async (charOverride = null) => {
 
     const data = res.data;
     claimDate.value = data.claim_date || '';
+    accountName.value = data.account_name || authStore.userInfo?.username || authStore.name || '';
     characters.value = Array.isArray(data.characters) ? data.characters : [];
     todaySpend.value = Number(data.today_spend || 0);
     tiers.value = Array.isArray(data.tiers) ? data.tiers : [];
@@ -371,24 +466,7 @@ const loadStatus = async (charOverride = null) => {
       claimableTiers: 0,
       claimedTiers: 0
     };
-    syncDefaultSingleTierSelections(tiers.value);
-
-    // 首次进入且有角色时，若未显式选中则恢复上次记忆或自动选中第一个角色并拉取该角色消费
-    if (!targetChar && characters.value.length > 0) {
-      if (data.selected_character) {
-        selectedCharacterKey.value = getCharacterKey(data.selected_character);
-        try { localStorage.setItem(STORAGE_CHAR_KEY, selectedCharacterKey.value); } catch {}
-      } else {
-        let savedKey = '';
-        try { savedKey = localStorage.getItem(STORAGE_CHAR_KEY) || ''; } catch {}
-        const matched = characters.value.find(c => getCharacterKey(c) === savedKey) || characters.value[0];
-        if (matched) {
-          selectedCharacterKey.value = getCharacterKey(matched);
-          try { localStorage.setItem(STORAGE_CHAR_KEY, selectedCharacterKey.value); } catch {}
-          await loadStatus(matched);
-        }
-      }
-    }
+    syncDefaultSelections();
   } catch (err) {
     console.error('加载充值福利失败:', err);
     tips.error('加载充值福利失败，请稍后重试');
@@ -399,54 +477,40 @@ const loadStatus = async (charOverride = null) => {
 
 const refreshStatus = () => loadStatus();
 
-const onCharacterChange = (newKey) => {
-  selectedCharacterKey.value = newKey;
-  selectedPackageByTier.value = {};
-  try { localStorage.setItem(STORAGE_CHAR_KEY, newKey); } catch {}
-  const chosen = characters.value.find(c => getCharacterKey(c) === newKey) || null;
-  if (chosen) {
-    loadStatus(chosen);
+const onServerChange = (newSid) => {
+  selectedServerId.value = newSid;
+  try { localStorage.setItem(STORAGE_SERVER_KEY, String(newSid)); } catch {}
+  const roles = characters.value.filter(c => Number(c.server_id) === Number(newSid));
+  selectedCharacterUuid.value = roles.length > 0 ? roles[0].uuid : '';
+  if (selectedCharacterUuid.value) {
+    try { localStorage.setItem(STORAGE_CHAR_KEY, selectedCharacterUuid.value); } catch {}
   }
 };
 
-const selectPackageInTier = (tier, pkg) => {
-  if (!selectedCharacter.value) return;
-  if (tier.status !== 'claimable') return;
-  selectedPackageByTier.value = {
-    ...selectedPackageByTier.value,
-    [tier.tierKey]: pkg.id
-  };
+const onCharacterChange = (newUuid) => {
+  selectedCharacterUuid.value = newUuid;
+  try { localStorage.setItem(STORAGE_CHAR_KEY, String(newUuid)); } catch {}
 };
 
-const getSelectedPackageForTier = (tier) => {
-  if (!tier || !Array.isArray(tier.packages) || tier.packages.length === 0) return null;
-  if (tier.packages.length === 1) return tier.packages[0];
-  const selectedId = selectedPackageByTier.value[tier.tierKey];
-  return tier.packages.find(p => p.id === selectedId) || null;
+const quickSelectTier = (tier) => {
+  if (!tier?.packages?.length) return;
+  const claimedPkg = tier.packages.find(p => p.is_claimed_package);
+  selectedPackageId.value = (claimedPkg || tier.packages[0]).id;
 };
 
-const openClaimConfirm = (tier) => {
-  if (!selectedCharacter.value) {
-    tips.warning('请先选择接收奖励的角色');
-    return;
-  }
-  const pkg = getSelectedPackageForTier(tier);
-  if (!pkg) {
-    tips.warning('请先在该档位中选择一个要领取的礼包');
-    return;
-  }
-  pendingClaim.value = { tier, pkg };
+const openClaimConfirm = () => {
+  if (!canSubmitClaim.value) return;
   showConfirmModal.value = true;
 };
 
 const confirmClaim = async () => {
-  if (!pendingClaim.value || !selectedCharacter.value || claiming.value) return;
+  if (!selectedPackageEntry.value || !selectedCharacter.value || claiming.value) return;
   claiming.value = true;
   try {
     const res = await $fetch('/api/client/recharge-welfare/claim', {
       method: 'POST',
       body: {
-        package_id: pendingClaim.value.pkg.id,
+        package_id: selectedPackageEntry.value.pkg.id,
         character_uuid: selectedCharacter.value.uuid,
         server_id: selectedCharacter.value.server_id
       }
@@ -455,12 +519,10 @@ const confirmClaim = async () => {
     if (res?.code === 200) {
       tips.success(res.message || '领取成功！奖励已发送到角色邮箱');
       showConfirmModal.value = false;
-      pendingClaim.value = null;
       await loadStatus();
     } else if (res?.code === 202) {
       tips.info(res.message || '奖励发放处理中，请稍后前往游戏邮箱查收');
       showConfirmModal.value = false;
-      pendingClaim.value = null;
       await loadStatus();
     } else {
       tips.error(res?.message || '领取失败');
@@ -479,63 +541,228 @@ onMounted(async () => {
     router.push('/user/login');
     return;
   }
+  accountName.value = authStore.userInfo?.username || authStore.name || '';
   await loadStatus();
 });
 </script>
 
 <style scoped>
-.welfare-page {
+.welfare-shell {
+  max-width: 680px;
+  margin: 0 auto;
   display: flex;
   flex-direction: column;
   gap: 16px;
 }
 
-.panel-card {
+/* 主卡片（参照参考图的橙顶白卡表单样式） */
+.welfare-card {
   background: var(--surface-container);
   border-radius: var(--radius-lg);
-  padding: 20px;
+  overflow: hidden;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.08);
+}
+
+.card-banner {
+  background: linear-gradient(135deg, #f97316 0%, var(--primary) 100%);
+  color: #fff;
+  padding: 16px 22px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.banner-title {
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+}
+
+.banner-date {
+  font-size: 12px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.card-body {
+  padding: 22px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
 }
 
-.panel-head {
+.sub-hero {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 4px 0 8px;
 }
 
-.panel-title {
+.sub-hero-badge {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 2px solid #0284c7;
+  color: #0284c7;
+  font-size: 18px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sub-hero-title {
   margin: 0;
-  font-size: 16px;
+  font-size: 19px;
   font-weight: 700;
   color: var(--on-surface);
 }
 
-.panel-sub {
-  margin: 4px 0 0;
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.field-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--on-surface);
+}
+
+.input-with-btn {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.readonly-input {
+  flex: 1;
+  min-height: 44px;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-container-low);
+  color: var(--on-surface);
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+}
+
+.readonly-input.muted {
+  color: var(--on-surface-variant);
+}
+
+.amount-input {
+  flex-wrap: wrap;
+}
+
+.amount-num {
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--primary);
+}
+
+.amount-tag {
   font-size: 12px;
   color: var(--on-surface-variant);
 }
 
-.refresh-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
-  border-radius: 999px;
-  border: none;
-  background: var(--surface-container-low);
-  color: var(--on-surface);
-  font-size: 12px;
+.side-btn {
+  padding: 0 18px;
+  min-width: 72px;
+  border-radius: var(--radius-sm);
+  border: 1px solid #0284c7;
+  background: transparent;
+  color: #0284c7;
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
-  flex-shrink: 0;
+  transition: all 0.15s;
 }
 
-.character-picker {
-  max-width: 440px;
+.side-btn:hover:not(:disabled) {
+  background: rgba(2, 132, 199, 0.08);
+}
+
+.side-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.category-box {
+  border-color: rgba(2, 132, 199, 0.45);
+  background: rgba(2, 132, 199, 0.04);
+  font-weight: 600;
+  flex-wrap: wrap;
+}
+
+.category-tip {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--on-surface-variant);
+}
+
+.package-select-wrap {
+  margin-top: 2px;
+}
+
+/* 物品预览框（对照参考图底部灰色框） */
+.reward-preview-box {
+  min-height: 88px;
+  padding: 14px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-container-low);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.preview-items-text {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--on-surface);
+  line-height: 1.65;
+  word-break: break-word;
+}
+
+.preview-desc {
+  margin: 0;
+  font-size: 12px;
+  color: var(--on-surface-variant);
+}
+
+.preview-status-line {
+  font-size: 12px;
+  font-weight: 600;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(0, 0, 0, 0.08);
+}
+
+.preview-status-line.st-claimable {
+  color: #15803d;
+}
+
+.preview-status-line.st-claimed {
+  color: var(--on-surface-variant);
+}
+
+.preview-status-line.st-delivering {
+  color: #1d4ed8;
+}
+
+.preview-status-line.st-locked {
+  color: #c2410c;
+}
+
+.preview-placeholder {
+  font-size: 13px;
+  color: var(--on-surface-variant);
 }
 
 .warning-strip {
@@ -550,398 +777,172 @@ onMounted(async () => {
   line-height: 1.5;
 }
 
-.empty-inline {
-  padding: 12px 14px;
-  border-radius: var(--radius-sm);
+.submit-row {
+  padding-top: 4px;
+}
+
+.claim-btn {
+  width: 100%;
+  height: 46px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: linear-gradient(135deg, #f97316 0%, var(--primary) 100%);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: opacity 0.18s, transform 0.15s;
+}
+
+.claim-btn:hover:not(:disabled) {
+  opacity: 0.95;
+  transform: translateY(-1px);
+}
+
+.claim-btn:disabled {
   background: var(--surface-container-low);
-  font-size: 13px;
   color: var(--on-surface-variant);
+  cursor: not-allowed;
+  transform: none;
 }
 
-/* Hero 总览卡 */
-.hero-card {
-  background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dim) 100%);
-  color: var(--on-primary);
-  border-radius: var(--radius-lg);
-  padding: 22px 20px;
-  box-shadow: 0 8px 28px rgba(168, 50, 6, 0.22);
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.hero-label {
-  margin: 0 0 8px;
-  font-size: 13px;
-  opacity: 0.92;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.date-chip {
-  font-size: 11px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.18);
-}
-
-.hero-spend-row {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.hero-coin {
-  width: 24px;
-  height: 24px;
-  align-self: center;
-}
-
-.hero-spend {
-  font-size: 34px;
-  font-weight: 800;
-  line-height: 1.1;
-}
-
-.hero-unit {
-  font-size: 13px;
-  opacity: 0.9;
-}
-
-.summary-chips {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
-}
-
-.summary-chip {
-  background: rgba(255, 255, 255, 0.14);
-  border-radius: var(--radius-sm);
-  padding: 10px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.summary-chip.highlight {
-  background: rgba(255, 255, 255, 0.24);
-}
-
-.chip-num {
-  font-size: 18px;
-  font-weight: 800;
-}
-
-.chip-label {
-  font-size: 11px;
-  opacity: 0.88;
-}
-
-.rule-note {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.5;
-  opacity: 0.9;
-}
-
-.center-card {
+/* 全部档位一览 */
+.overview-card {
   background: var(--surface-container);
   border-radius: var(--radius-lg);
-  padding: 52px 20px;
+  padding: 18px 20px;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  text-align: center;
-  color: var(--on-surface-variant);
+  gap: 12px;
 }
 
-.empty-emoji {
-  font-size: 44px;
+.overview-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
 }
 
-.center-card h3 {
+.overview-head h3 {
   margin: 0;
-  font-size: 16px;
+  font-size: 15px;
+  font-weight: 700;
   color: var(--on-surface);
 }
 
-.center-card p {
-  margin: 0;
-  font-size: 13px;
+.overview-sub {
+  font-size: 12px;
+  color: var(--on-surface-variant);
 }
 
-/* 档位卡片 */
-.tiers-list {
+.tier-rows {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 10px;
 }
 
-.tier-card {
-  background: var(--surface-container);
-  border-radius: var(--radius-lg);
-  padding: 18px;
+.tier-row {
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--surface-container-low);
+  border: 2px solid transparent;
+  cursor: pointer;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  border: 1px solid transparent;
+  gap: 8px;
+  transition: border-color 0.15s;
 }
 
-.tier-card.status-claimable {
-  border-color: rgba(168, 50, 6, 0.32);
+.tier-row.active {
+  border-color: var(--primary);
 }
 
-.tier-header {
+.tier-row-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
+  gap: 8px;
 }
 
-.tier-title-wrap {
+.tier-row-left {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 6px;
 }
 
-.tier-badge {
-  font-size: 15px;
+.tier-amount-tag {
+  font-size: 14px;
   font-weight: 800;
   color: var(--on-surface);
 }
 
-.choice-tag {
+.tier-multi-tag {
   font-size: 11px;
-  font-weight: 600;
-  padding: 3px 8px;
+  padding: 2px 7px;
   border-radius: 999px;
   background: rgba(168, 50, 6, 0.12);
   color: var(--primary);
+  font-weight: 600;
 }
 
-.status-pill {
+.tier-status-badge {
   font-size: 12px;
   font-weight: 700;
-  padding: 4px 10px;
+  padding: 2px 10px;
   border-radius: 999px;
 }
 
-.pill-claimable {
+.badge-claimable {
   background: rgba(22, 163, 74, 0.14);
   color: #15803d;
 }
 
-.pill-claimed {
-  background: var(--surface-container-low);
+.badge-claimed {
+  background: rgba(100, 116, 139, 0.14);
   color: var(--on-surface-variant);
 }
 
-.pill-delivering {
+.badge-delivering {
   background: rgba(37, 99, 235, 0.14);
   color: #1d4ed8;
 }
 
-.pill-locked {
-  background: var(--surface-container-low);
-  color: var(--on-surface-variant);
+.badge-locked {
+  background: rgba(234, 88, 12, 0.1);
+  color: #c2410c;
 }
 
-.tier-progress-wrap {
+.tier-pkg-pills {
   display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.tier-progress-track {
-  flex: 1;
-  height: 8px;
-  border-radius: 999px;
-  background: var(--surface-container-low);
-  overflow: hidden;
-}
-
-.tier-progress-fill {
-  height: 100%;
-  border-radius: 999px;
-  background: linear-gradient(90deg, var(--primary), var(--primary-container));
-  transition: width 0.25s ease;
-}
-
-.tier-progress-text {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--on-surface-variant);
-  white-space: nowrap;
-}
-
-/* 档位内礼包 */
-.packages-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 12px;
-}
-
-.packages-grid.single {
-  grid-template-columns: 1fr;
-}
-
-.pkg-card {
-  background: var(--surface-container-low);
-  border: 2px solid transparent;
-  border-radius: var(--radius-md);
-  padding: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  transition: all 0.18s ease;
-}
-
-.pkg-card.selectable {
-  cursor: pointer;
-}
-
-.pkg-card.selectable:hover {
-  border-color: rgba(168, 50, 6, 0.45);
-}
-
-.pkg-card.selected {
-  border-color: var(--primary);
-  background: rgba(168, 50, 6, 0.06);
-}
-
-.pkg-card.claimed-pick {
-  border-color: rgba(22, 163, 74, 0.45);
-  background: rgba(22, 163, 74, 0.06);
-}
-
-.pkg-card.claimed-other {
-  opacity: 0.55;
-}
-
-.pkg-top {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-}
-
-.pkg-icon {
-  width: 52px;
-  height: 52px;
-  border-radius: var(--radius-sm);
-  object-fit: cover;
-  flex-shrink: 0;
-  background: var(--surface-container);
-}
-
-.pkg-info {
-  flex: 1;
-  min-width: 0;
-}
-
-.pkg-name-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
-.pkg-name {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--on-surface);
-}
-
-.pkg-desc {
-  margin: 4px 0 0;
-  font-size: 12px;
-  color: var(--on-surface-variant);
-  line-height: 1.45;
-}
-
-.picked-badge {
-  font-size: 11px;
-  font-weight: 700;
-  color: #15803d;
-  white-space: nowrap;
-}
-
-.radio-indicator {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  border: 2px solid var(--on-surface-variant);
-  flex-shrink: 0;
-  position: relative;
-}
-
-.radio-indicator.checked {
-  border-color: var(--primary);
-}
-
-.radio-indicator.checked::after {
-  content: '';
-  position: absolute;
-  inset: 3px;
-  border-radius: 50%;
-  background: var(--primary);
-}
-
-.items-wrap {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.item-chip {
-  font-size: 12px;
-  padding: 3px 8px;
-  border-radius: 6px;
+.pkg-pill {
+  border: 1px solid rgba(0, 0, 0, 0.1);
   background: var(--surface-container);
   color: var(--on-surface);
-}
-
-/* 档位底部 */
-.tier-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding-top: 10px;
-  border-top: 1px solid rgba(0, 0, 0, 0.06);
-}
-
-.footer-note {
   font-size: 12px;
-  color: var(--on-surface-variant);
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 8px;
+  cursor: pointer;
 }
 
-.footer-claimed {
-  font-size: 13px;
+.pkg-pill.selected {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: rgba(168, 50, 6, 0.07);
+}
+
+.pkg-pill.claimed {
+  border-color: rgba(22, 163, 74, 0.45);
   color: #15803d;
 }
 
-.footer-delivering {
-  font-size: 13px;
-  color: #1d4ed8;
-}
-
-.secondary-btn {
-  border: none;
-  border-radius: 999px;
-  padding: 6px 14px;
+.tier-claimed-meta {
   font-size: 12px;
-  font-weight: 600;
-  background: var(--surface-container-low);
-  color: var(--primary);
-  cursor: pointer;
+  color: var(--on-surface-variant);
 }
 
 /* 确认弹窗 */

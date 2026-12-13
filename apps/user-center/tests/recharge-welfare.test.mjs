@@ -83,12 +83,15 @@ test('buildWelfareTiers groups packages by 1:1 price_real_money tier and support
     }
   ];
 
-  // 角色今日消费 500 平台币（1:1 对比），已领 500 档的 A 礼包
+  // 账号今日现金消费 500 元，已领 500 档的 A 礼包并发送到指定角色
   const claims = [
     {
       tier_amount: '500.00',
       package_id: 2,
       package_name: '500档自选A',
+      server_id: 10001,
+      role_uuid: 'role-a',
+      role_name: '测试角色A',
       delivery_status: 'success',
       created_at: '2026-12-13 18:00:00'
     }
@@ -105,10 +108,12 @@ test('buildWelfareTiers groups packages by 1:1 price_real_money tier and support
   assert.equal(tiers[0].isMultiChoice, false);
   assert.equal(tiers[0].packages[0].gift_items[0].name, '道具1001');
 
-  // 500档同档位多选一，已领A则整档标记 claimed，B不重复标记为已领
+  // 500档同档位多选一，已领A则整档标记 claimed 并记录收货角色，B不重复标记为已领
   assert.equal(tiers[1].status, 'claimed');
   assert.equal(tiers[1].isMultiChoice, true);
   assert.equal(tiers[1].claimedPackageId, 2);
+  assert.equal(tiers[1].claimedRoleName, '测试角色A');
+  assert.equal(tiers[1].claimedServerId, 10001);
   assert.equal(tiers[1].packages[0].is_claimed_package, true);
   assert.equal(tiers[1].packages[1].is_claimed_package, false);
 
@@ -162,16 +167,22 @@ test('validateWelfareClaimEligibility strictly checks category, 1:1 threshold, a
   );
 });
 
-test('recharge welfare routes, mall exclusions, and DB unique lock are wired cleanly', () => {
+test('recharge welfare routes, mall exclusions, cash spend query, and per-account DB unique lock are wired cleanly', () => {
   const apiRouter = fs.readFileSync(path.join(repoRoot, 'apps/user-center/server/api/[...].ts'), 'utf8');
   const welfareModel = fs.readFileSync(path.join(repoRoot, 'apps/user-center/server/model/rechargeWelfare.ts'), 'utf8');
   const giftModel = fs.readFileSync(path.join(repoRoot, 'apps/user-center/server/model/externalGiftPackage.ts'), 'utf8');
   const userLayout = fs.readFileSync(path.join(repoRoot, 'apps/user-center/layouts/user.vue'), 'utf8');
+  const welfareVue = fs.readFileSync(path.join(repoRoot, 'apps/user-center/pages/user/recharge-welfare.vue'), 'utf8');
 
   assert.ok(apiRouter.includes('/client/recharge-welfare/status'));
   assert.ok(apiRouter.includes('/client/recharge-welfare/claim'));
-  assert.ok(welfareModel.includes('UNIQUE KEY uniq_role_date_tier (subuser_id, server_id, role_uuid, claim_date, tier_amount)'));
+  assert.ok(welfareModel.includes('UNIQUE KEY uniq_user_date_tier (user_id, claim_date, tier_amount)'));
+  assert.ok(welfareModel.includes('getUserTodayCashSpend'));
+  assert.ok(welfareModel.includes("pr.payment_way NOT LIKE '%平台币%'"));
   assert.ok(giftModel.includes("'today_recharge_reward'"));
   assert.ok(userLayout.includes('/user/recharge-welfare'));
   assert.ok(userLayout.includes('充值福利'));
+  assert.ok(welfareVue.includes('今日充值奖励'));
+  assert.ok(welfareVue.includes('分区'));
+  assert.ok(welfareVue.includes('角色'));
 });

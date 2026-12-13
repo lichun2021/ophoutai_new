@@ -1,4 +1,4 @@
-import { defineEventHandler, getQuery, readBody, type H3Event } from 'h3';
+import { defineEventHandler, readBody, type H3Event } from 'h3';
 import { requireAuth } from '@quantum/shared/server/utils/jwt';
 import { sql } from '../db';
 import * as UserModel from '../model/user';
@@ -17,7 +17,6 @@ import {
 export const getRechargeWelfareStatus = defineEventHandler(async (event: H3Event) => {
   try {
     const { userId } = await requireAuth(event);
-    const query = getQuery(event);
 
     const user = await UserModel.findById(userId);
     if (!user) {
@@ -36,7 +35,19 @@ export const getRechargeWelfareStatus = defineEventHandler(async (event: H3Event
       values: [userId, userId]
     }) as any[];
 
-    const uniqueServerIds = [...new Set(rawCharacters.map(c => Number(c.server_id)).filter(Boolean))];
+    const claimDate = getBeijingDateString();
+    const [packages, todaySpend, claims] = await Promise.all([
+      RechargeWelfareModel.getActiveTodayRechargeRewardPackages(),
+      RechargeWelfareModel.getUserTodayCashSpend(userId, claimDate),
+      RechargeWelfareModel.getUserClaimsForDate(userId, claimDate)
+    ]);
+
+    const uniqueServerIds = [
+      ...new Set([
+        ...rawCharacters.map(c => Number(c.server_id)),
+        ...claims.map(c => Number(c.server_id))
+      ].filter(Boolean))
+    ];
     const serverNameMap: Record<number, string> = {};
     await Promise.all(uniqueServerIds.map(async (sid) => {
       const gs = await GameServersModel.getByServerId(sid);
@@ -54,46 +65,6 @@ export const getRechargeWelfareStatus = defineEventHandler(async (event: H3Event
       last_login_at: c.last_login_at
     }));
 
-    const requestedUuid = String(query.character_uuid || '').trim();
-    const requestedServerId = query.server_id !== undefined && query.server_id !== ''
-      ? Number(query.server_id)
-      : null;
-
-    let selectedCharacter: (typeof characters)[number] | null = null;
-    if (requestedUuid && requestedServerId && Number.isSafeInteger(requestedServerId) && requestedServerId > 0) {
-      selectedCharacter = characters.find(
-        c => c.uuid === requestedUuid && c.server_id === requestedServerId
-      ) || null;
-      if (!selectedCharacter) {
-        return { code: 400, message: '所选角色不存在或不属于当前账号' };
-      }
-    } else if (!requestedUuid && characters.length === 1) {
-      selectedCharacter = characters[0];
-    }
-
-    const claimDate = getBeijingDateString();
-    const packages = await RechargeWelfareModel.getActiveTodayRechargeRewardPackages();
-
-    let todaySpend = 0;
-    let claims: any[] = [];
-    if (selectedCharacter) {
-      [todaySpend, claims] = await Promise.all([
-        RechargeWelfareModel.getRoleTodayPlatformCoinSpend(
-          userId,
-          selectedCharacter.subuser_id,
-          selectedCharacter.server_id,
-          selectedCharacter.uuid,
-          claimDate
-        ),
-        RechargeWelfareModel.getRoleClaimsForDate(
-          selectedCharacter.subuser_id,
-          selectedCharacter.server_id,
-          selectedCharacter.uuid,
-          claimDate
-        )
-      ]);
-    }
-
     const { tiers, summary } = buildWelfareTiers(
       packages,
       todaySpend,
@@ -101,14 +72,21 @@ export const getRechargeWelfareStatus = defineEventHandler(async (event: H3Event
       (itemId) => getItemName(itemId)
     );
 
+    const enrichedTiers = tiers.map(tier => ({
+      ...tier,
+      claimedServerName: tier.claimedServerId
+        ? (serverNameMap[tier.claimedServerId] || `区服 ${tier.claimedServerId}`)
+        : null
+    }));
+
     return {
       code: 200,
       data: {
         claim_date: claimDate,
+        account_name: user.username || String(user.id),
         characters,
-        selected_character: selectedCharacter,
         today_spend: todaySpend,
-        tiers,
+        tiers: enrichedTiers,
         summary
       },
       message: '获取充值福利状态成功'
@@ -142,7 +120,7 @@ export const claimRechargeWelfare = defineEventHandler(async (event: H3Event) =>
       return { code: 400, message: '请选择有效的收货区服' };
     }
 
-    // 校验账号与角色归属
+    // 校验账号与收货角色归属
     const user = await UserModel.findById(userId);
     if (!user) {
       return { code: 404, message: '用户不存在' };
@@ -153,11 +131,11 @@ export const claimRechargeWelfare = defineEventHandler(async (event: H3Event) =>
       return { code: 400, message: '角色不存在或不属于当前账号' };
     }
 
-    // Redis 快速防重（3秒冷却，最终由 DB UNIQUE KEY 兜底）
+    // Redis 快速防重（按账号 + 礼包 3 秒防抖，最终由 DB UNIQUE KEY 兜底）
     try {
       const { getRedisCluster } = await import('../utils/redis-cluster');
       const redis = getRedisCluster();
-      const lockKey = `recharge_welfare_claim:${userId}:${character.server_id}:${character.uuid}:${packageId}`;
+      const lockKey = `recharge_welfare_claim:${userId}:${packageId}`;
       const acquired = await redis.set(lockKey, '1', 'EX', 3, 'NX');
       if (!acquired) {
         return { code: 429, message: '领取处理中，请勿重复点击' };
@@ -166,23 +144,15 @@ export const claimRechargeWelfare = defineEventHandler(async (event: H3Event) =>
       console.warn('[claimRechargeWelfare] Redis 防重锁异常（继续由 DB 唯一键兜底）:', redisErr);
     }
 
-    // 校验礼包配置与当日消费达标情况
+    // 校验礼包配置与账号当日现金消费达标情况
     const giftPackage = await ExternalGiftPackageModel.getGiftPackageById(packageId);
     const claimDate = getBeijingDateString();
-    const todaySpend = await RechargeWelfareModel.getRoleTodayPlatformCoinSpend(
-      userId,
-      character.subuser_id,
-      character.server_id,
-      character.uuid,
-      claimDate
-    );
+    const todaySpend = await RechargeWelfareModel.getUserTodayCashSpend(userId, claimDate);
 
     const tierAmount = Number(giftPackage?.price_real_money || 0);
     const existingClaim = tierAmount > 0
-      ? await RechargeWelfareModel.getRoleTierClaimForDate(
-          character.subuser_id,
-          character.server_id,
-          character.uuid,
+      ? await RechargeWelfareModel.getUserTierClaimForDate(
+          userId,
           claimDate,
           Math.round(tierAmount * 100) / 100
         )
@@ -199,7 +169,7 @@ export const claimRechargeWelfare = defineEventHandler(async (event: H3Event) =>
 
     const normalizedGiftItems = parsePackageGiftItems(giftPackage.gift_items);
 
-    // 原子占位（同角色 + 同区服 + 同日 + 同档位 UNIQUE KEY）
+    // 原子占位（同账号 + 同日 + 同档位 UNIQUE KEY，防止切换角色重复刷领）
     const reservation = await RechargeWelfareModel.reserveTierClaim({
       userId,
       subuserId: character.subuser_id,
@@ -218,13 +188,13 @@ export const claimRechargeWelfare = defineEventHandler(async (event: H3Event) =>
     if (!reservation.reserved || !reservation.claimId) {
       return {
         code: 400,
-        message: `所选角色今日已领取过 ${eligibility.tierAmount} 档位礼包（同角色每档每日限领 1 次）`
+        message: `您今日已领取过 ¥${eligibility.tierAmount} 档位礼包（每档每日限领 1 次）`
       };
     }
 
     const claimId = reservation.claimId;
 
-    // 创建零扣费的礼包发放记录，便于复用 IDIP 发放链路并在后台礼包记录中追踪
+    // 创建零扣费的礼包发放记录，复用 IDIP 发放链路并在后台礼包记录中可追踪
     const currentBalance = await UserModel.getPlatformCoins(userId);
     const orderTs = Date.now();
     const orderRand = Math.floor(Math.random() * 9000) + 1000;
@@ -247,7 +217,7 @@ export const claimRechargeWelfare = defineEventHandler(async (event: H3Event) =>
         gift_items: normalizedGiftItems,
         status: 'paid',
         game_delivery_status: 'waiting',
-        remark: `今日充值福利领取(${claimDate} 满${eligibility.tierAmount}档) - 服务器${character.server_id}`
+        remark: `今日充值福利领取(${claimDate} 满¥${eligibility.tierAmount}档) - 服务器${character.server_id}`
       });
       purchaseRecordId = Number(createResult.insertId);
     } catch (createErr: any) {
@@ -256,7 +226,7 @@ export const claimRechargeWelfare = defineEventHandler(async (event: H3Event) =>
       return { code: 500, message: '创建领取记录失败，请稍后重试' };
     }
 
-    // 通过 IDIP 4283 发放到指定角色邮箱
+    // 通过 IDIP 4283 发放到玩家选定角色的邮箱
     try {
       const deliveryResult = await ExternalGiftPackageModel.deliverPackageToGameViaIDIP(
         purchaseRecordId,
@@ -283,7 +253,7 @@ export const claimRechargeWelfare = defineEventHandler(async (event: H3Event) =>
             character_name: character.character_name,
             server_id: character.server_id
           },
-          message: `领取成功！「${giftPackage.package_name}」已发送至角色邮箱，请前往游戏查收`
+          message: `领取成功！「${giftPackage.package_name}」已发送至所选角色邮箱，请前往游戏查收`
         };
       }
 

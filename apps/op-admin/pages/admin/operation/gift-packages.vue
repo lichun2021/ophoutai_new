@@ -232,8 +232,8 @@
               <UInput v-model.number="giftPackageForm.price_platform_coins" type="number" :placeholder="giftPackageForm.category === 'today_recharge_reward' ? '福利礼包可填 0' : '平台币价格'" />
             </UFormGroup>
             
-            <UFormGroup :label="giftPackageForm.category === 'today_recharge_reward' ? '档位门槛（现金价格）' : '现金价格'" :required="giftPackageForm.category === 'today_recharge_reward'">
-              <UInput v-model.number="giftPackageForm.price_real_money" type="number" :placeholder="giftPackageForm.category === 'today_recharge_reward' ? '填档位门槛，与角色今日消费1:1对比' : '现金价格（展示用）'" />
+            <UFormGroup :label="giftPackageForm.category === 'today_recharge_reward' ? '档位门槛（现金价格/元）' : '现金价格'" :required="giftPackageForm.category === 'today_recharge_reward'">
+              <UInput v-model.number="giftPackageForm.price_real_money" type="number" :placeholder="giftPackageForm.category === 'today_recharge_reward' ? '填今日现金消费达标金额（元）' : '现金价格（展示用）'" />
             </UFormGroup>
             
             <UFormGroup label="分类">
@@ -241,7 +241,7 @@
             </UFormGroup>
 
             <div v-if="giftPackageForm.category === 'today_recharge_reward'" class="md:col-span-2 p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-800">
-              说明：「今天充值奖励」仅在玩家后台「充值福利」页面展示领取，不在普通商城售卖。档位门槛取「现金价格」字段并与所选角色今日平台币消费总额 1:1 对比；同档位可配置多个礼包供玩家每日每角色任选其一领取。
+              说明：「今天充值奖励」仅在玩家后台「充值福利」页面展示领取，不在普通商城售卖。档位门槛取「现金价格（元）」字段，按账号今日实际现金充值/消费总额（不含平台币消费）达标领取；同档位可配置多个礼包供玩家每日每账号任选其一发放到指定角色。
             </div>
             
             <!-- 限时礼包的时间选择器 -->

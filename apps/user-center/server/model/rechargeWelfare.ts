@@ -31,8 +31,8 @@ export const ensureRechargeWelfareTable = async (): Promise<void> => {
             role_uuid VARCHAR(100) NOT NULL COMMENT '角色UUID',
             role_name VARCHAR(128) NOT NULL DEFAULT '' COMMENT '角色名称快照',
             claim_date DATE NOT NULL COMMENT '领取日期(北京时间 YYYY-MM-DD)',
-            tier_amount DECIMAL(10,2) NOT NULL COMMENT '档位门槛(对应ExternalGiftPackages.price_real_money)',
-            today_spend DECIMAL(12,2) NOT NULL DEFAULT 0.00 COMMENT '领取时角色当日平台币消费总额',
+            tier_amount DECIMAL(10,2) NOT NULL COMMENT '档位门槛(对应ExternalGiftPackages.price_real_money，单位：元)',
+            today_spend DECIMAL(12,2) NOT NULL DEFAULT 0.00 COMMENT '领取时账号当日现金消费总额(元)',
             package_id INT NOT NULL COMMENT '领取的礼包ID',
             package_code VARCHAR(100) NOT NULL COMMENT '礼包代码快照',
             package_name VARCHAR(200) NOT NULL COMMENT '礼包名称快照',
@@ -43,10 +43,11 @@ export const ensureRechargeWelfareTable = async (): Promise<void> => {
             created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
             PRIMARY KEY (id),
-            UNIQUE KEY uniq_role_date_tier (subuser_id, server_id, role_uuid, claim_date, tier_amount),
+            UNIQUE KEY uniq_user_date_tier (user_id, claim_date, tier_amount),
             KEY idx_user_date (user_id, claim_date),
+            KEY idx_role_date (subuser_id, server_id, role_uuid, claim_date),
             KEY idx_package_id (package_id)
-          ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='玩家每日充值福利领取记录(同角色同日同档位限领一次)'
+          ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='玩家每日充值福利领取记录(同账号同日同档位限领一次，自选收货角色)'
         `
       });
     })().catch((err) => {
@@ -57,7 +58,7 @@ export const ensureRechargeWelfareTable = async (): Promise<void> => {
   await tableReadyPromise;
 };
 
-// 查询并校验角色归属（主账号 + 子账号 + 区服 + 角色UUID）
+// 查询并校验收货角色归属（主账号 + 子账号 + 区服 + 角色UUID）
 export const getVerifiedUserCharacter = async (
   userId: number,
   roleUuid: string,
@@ -80,34 +81,35 @@ export const getVerifiedUserCharacter = async (
   return rows.length > 0 ? rows[0] : null;
 };
 
-// 获取单个角色当日平台币消费总额（按主账号+子账号+区服+角色严格隔离，仅统计已支付的平台币消费，不含线上现金充值和后台加币）
-export const getRoleTodayPlatformCoinSpend = async (
+// 获取主账号当日实际现金消费/充值总额（单位：元，统计微信/支付宝/Steam等真实人民币已支付订单，不含平台币消费和月卡/签到赠送）
+export const getUserTodayCashSpend = async (
   userId: number,
-  subuserId: number,
-  serverId: number,
-  roleUuid: string,
   claimDate: string
 ): Promise<number> => {
   const { start, end } = getBeijingDayRange(claimDate);
   const rows = await sql({
     query: `
-      SELECT COALESCE(SUM(pr.amount), 0) AS total_spend
+      SELECT COALESCE(SUM(pr.amount), 0) AS total_cash
       FROM PaymentRecords pr
       WHERE pr.user_id = ?
-        AND (pr.sub_user_id = ? OR pr.sub_user_id IS NULL)
-        AND pr.world_id = ?
-        AND pr.role_id = ?
-        AND TRIM(COALESCE(pr.role_id, '')) <> ''
         AND pr.payment_status IN (3, 4)
-        AND pr.payment_way LIKE '%平台币%'
-        AND (pr.ptb_change IS NULL OR pr.ptb_change <= 0)
+        AND pr.amount > 0
+        AND (
+          pr.payment_way IS NULL
+          OR pr.payment_way = ''
+          OR (
+            pr.payment_way NOT LIKE '%平台币%'
+            AND pr.payment_way NOT LIKE '%月卡%'
+            AND pr.payment_way NOT LIKE '%签到%'
+          )
+        )
         AND pr.created_at >= ?
         AND pr.created_at < ?
     `,
-    values: [userId, subuserId, serverId, roleUuid, start, end]
-  }) as Array<{ total_spend: number | string }>;
+    values: [userId, start, end]
+  }) as Array<{ total_cash: number | string }>;
 
-  const total = Number(rows[0]?.total_spend || 0);
+  const total = Number(rows[0]?.total_cash || 0);
   return Number.isFinite(total) && total > 0 ? Math.round(total * 100) / 100 : 0;
 };
 
@@ -129,58 +131,50 @@ export const getActiveTodayRechargeRewardPackages = async (): Promise<WelfarePac
   return rows;
 };
 
-// 查询指定角色在指定日期已领取的充值福利记录
-export const getRoleClaimsForDate = async (
-  subuserId: number,
-  serverId: number,
-  roleUuid: string,
+// 查询主账号当日已领取的充值福利记录
+export const getUserClaimsForDate = async (
+  userId: number,
   claimDate: string
 ): Promise<WelfareClaimRecord[]> => {
   await ensureRechargeWelfareTable();
   const rows = await sql({
     query: `
-      SELECT id, tier_amount, package_id, package_code, package_name, delivery_status, created_at
+      SELECT id, tier_amount, package_id, package_code, package_name, server_id, role_uuid, role_name, delivery_status, created_at
       FROM RechargeWelfareClaims
-      WHERE subuser_id = ?
-        AND server_id = ?
-        AND role_uuid = ?
+      WHERE user_id = ?
         AND claim_date = ?
         AND delivery_status IN ('pending', 'sent', 'success')
       ORDER BY tier_amount ASC, id ASC
     `,
-    values: [subuserId, serverId, roleUuid, claimDate]
+    values: [userId, claimDate]
   }) as WelfareClaimRecord[];
 
   return rows;
 };
 
-// 查询指定角色指定档位当日是否已存在领取记录
-export const getRoleTierClaimForDate = async (
-  subuserId: number,
-  serverId: number,
-  roleUuid: string,
+// 查询主账号指定档位当日是否已存在领取记录
+export const getUserTierClaimForDate = async (
+  userId: number,
   claimDate: string,
   tierAmount: number
 ): Promise<WelfareClaimRecord | null> => {
   await ensureRechargeWelfareTable();
   const rows = await sql({
     query: `
-      SELECT id, tier_amount, package_id, package_code, package_name, delivery_status, created_at
+      SELECT id, tier_amount, package_id, package_code, package_name, server_id, role_uuid, role_name, delivery_status, created_at
       FROM RechargeWelfareClaims
-      WHERE subuser_id = ?
-        AND server_id = ?
-        AND role_uuid = ?
+      WHERE user_id = ?
         AND claim_date = ?
         AND tier_amount = ?
       LIMIT 1
     `,
-    values: [subuserId, serverId, roleUuid, claimDate, tierAmount]
+    values: [userId, claimDate, tierAmount]
   }) as WelfareClaimRecord[];
 
   return rows.length > 0 ? rows[0] : null;
 };
 
-// 原子占位领取记录（依赖 UNIQUE KEY uniq_role_date_tier 杜绝并发重复领取）
+// 原子占位领取记录（依赖 UNIQUE KEY uniq_user_date_tier 杜绝同一账号同日同档位重复领取或切小号刷领）
 export const reserveTierClaim = async (params: {
   userId: number;
   subuserId: number;

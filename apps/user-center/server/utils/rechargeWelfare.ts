@@ -26,6 +26,9 @@ export interface WelfareClaimRecord {
   package_id: number;
   package_code?: string;
   package_name?: string;
+  server_id?: number;
+  role_uuid?: string;
+  role_name?: string;
   delivery_status: 'pending' | 'sent' | 'success' | 'failed';
   created_at?: string;
 }
@@ -52,6 +55,8 @@ export interface WelfareTierGroup {
   status: 'locked' | 'claimable' | 'delivering' | 'claimed';
   claimedPackageId: number | null;
   claimedPackageName: string | null;
+  claimedRoleName: string | null;
+  claimedServerId: number | null;
   claimedAt: string | null;
   packages: WelfareTierPackageView[];
 }
@@ -214,6 +219,8 @@ export function buildWelfareTiers(
       status,
       claimedPackageId: claim ? Number(claim.package_id) : null,
       claimedPackageName: claim?.package_name ? String(claim.package_name) : null,
+      claimedRoleName: claim?.role_name ? String(claim.role_name) : null,
+      claimedServerId: claim?.server_id ? Number(claim.server_id) : null,
       claimedAt: claim?.created_at ? String(claim.created_at) : null,
       packages: packageViews
     };
@@ -264,7 +271,7 @@ export function validateWelfareClaimEligibility(params: {
     const diff = Math.round((tierAmount - spend) * 100) / 100;
     return {
       ok: false,
-      reason: `所选角色今日平台币消费未达标（当前 ${spend}，需满 ${tierAmount}，还差 ${diff}）`,
+      reason: `今日现金消费未达标（当前 ¥${spend}，需满 ¥${tierAmount}，还差 ¥${diff}）`,
       tierAmount
     };
   }
@@ -273,13 +280,13 @@ export function validateWelfareClaimEligibility(params: {
     if (existingTierClaim.delivery_status === 'success') {
       return {
         ok: false,
-        reason: `所选角色今日已领取过 ${tierAmount} 档位礼包（同角色每档每日限领 1 次）`,
+        reason: `您今日已领取过 ¥${tierAmount} 档位礼包（每档每日限领 1 次）`,
         tierAmount
       };
     }
     return {
       ok: false,
-      reason: `所选角色 ${tierAmount} 档位礼包正在发放确认中，请稍候查收`,
+      reason: `¥${tierAmount} 档位礼包正在发放确认中，请稍候查收`,
       tierAmount
     };
   }
