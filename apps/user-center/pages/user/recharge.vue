@@ -5,14 +5,14 @@
       <div class="stat-card">
         <div class="stat-icon" style="background: linear-gradient(135deg,var(--primary),var(--primary-container))">💰</div>
         <div>
-          <p class="stat-label">近3天充值</p>
+          <p class="stat-label">累计充值</p>
           <p class="stat-value">¥{{ formatBalance(totalRecharge) }}</p>
         </div>
       </div>
       <div class="stat-card">
         <div class="stat-icon" style="background: linear-gradient(135deg,var(--secondary-dim),var(--secondary))">📊</div>
         <div>
-          <p class="stat-label">近3天充值次数</p>
+          <p class="stat-label">充值次数</p>
           <p class="stat-value">{{ rechargeCount }}<small>次</small></p>
         </div>
       </div>
@@ -26,13 +26,7 @@
           <template #label>{{ statusOptions.find(o => o.value === statusFilter)?.label || '全部' }}</template>
         </USelectMenu>
       </div>
-      <div class="filter-group">
-        <label class="filter-label">时间</label>
-        <USelectMenu v-model="timeFilter" :options="timeOptions" value-attribute="value" option-attribute="label" class="filter-select">
-          <template #label>{{ timeOptions.find(o => o.value === timeFilter)?.label || '最近3天' }}</template>
-        </USelectMenu>
-      </div>
-      <p class="retention-tip">仅展示最近 3 天内的充值记录</p>
+      <p class="retention-tip">仅展示最近 3 天记录</p>
     </div>
 
     <!-- 记录列表 -->
@@ -88,7 +82,6 @@ const tips = useTips();
 const rechargeRecords = ref([]);
 const loading = ref(false);
 const statusFilter = ref('all');
-const timeFilter = ref('3days');
 const queryLoading = ref({});
 const queryCooldowns = ref({});
 const cooldownTimers = ref({});
@@ -101,15 +94,8 @@ const statusOptions = [
   { label: '已完成', value: '3' }
 ];
 
-const timeOptions = [
-  { label: '最近3天', value: '3days' },
-  { label: '今天', value: 'today' }
-];
-
-const totalRecharge = computed(() =>
-  rechargeRecords.value.filter(r => r.payment_status === 3).reduce((t, r) => t + parseFloat(r.amount || 0), 0)
-);
-const rechargeCount = computed(() => rechargeRecords.value.filter(r => r.payment_status === 3).length);
+const totalRecharge = ref(0);
+const rechargeCount = ref(0);
 
 const filteredRecords = computed(() => {
   let f = rechargeRecords.value;
@@ -117,13 +103,8 @@ const filteredRecords = computed(() => {
     const v = parseInt(statusFilter.value);
     f = f.filter(r => r.payment_status === v);
   }
-  const now = new Date();
-  const cutoff = new Date(now);
-  if (timeFilter.value === 'today') {
-    cutoff.setHours(0, 0, 0, 0);
-  } else {
-    cutoff.setDate(now.getDate() - 3);
-  }
+  const cutoff = new Date();
+  cutoff.setDate(cutoff.getDate() - 3);
   f = f.filter(r => new Date(r.created_at) >= cutoff);
   return f.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
 });
@@ -201,9 +182,13 @@ const loadRechargeRecords = async () => {
         created_at: r.created_at,
         completed_at: r.payment_status === 3 ? r.notify_at || r.created_at : null
       }));
+      totalRecharge.value = Number(res.data.totalRecharge ?? rechargeRecords.value.filter(r => r.payment_status === 3).reduce((t, r) => t + parseFloat(r.amount || 0), 0));
+      rechargeCount.value = Number(res.data.totalCount ?? rechargeRecords.value.filter(r => r.payment_status === 3).length);
     } else {
       tips.error(res.message || '获取充值记录失败');
       rechargeRecords.value = [];
+      totalRecharge.value = 0;
+      rechargeCount.value = 0;
     }
   } catch {
     tips.error('加载充值记录失败');

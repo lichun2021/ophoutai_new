@@ -13,7 +13,7 @@
           <UIcon name="i-heroicons-currency-dollar" />
         </div>
                   <div class="stat-content">
-            <h3>近3天消费(平台币)</h3>
+            <h3>累计消费(平台币)</h3>
             <p class="stat-value">
               <img src="/logo-warm.svg" alt="平台币" class="stat-coin-icon" />
               {{ formatCoins(totalSpent) }}
@@ -26,7 +26,7 @@
             <UIcon name="i-heroicons-shopping-cart" />
           </div>
           <div class="stat-content">
-            <h3>近3天购买次数</h3>
+            <h3>购买次数</h3>
             <p class="stat-value">{{ purchaseCount }}次</p>
           </div>
       </div>
@@ -50,20 +50,8 @@
         </USelectMenu>
       </div>
       
-      <div class="filter-group">
-        <label>时间范围：</label>
-        <USelectMenu 
-          v-model="timeFilter" 
-          :options="timeOptions"
-          value-attribute="value"
-          option-attribute="label"
-          placeholder="选择时间"
-          class="filter-select"
-        >
-          <template #label>
-            {{ timeOptions.find(opt => opt.value === timeFilter)?.label || '选择时间' }}
-          </template>
-        </USelectMenu>
+      <div class="window-hint">
+        <span>仅展示最近 3 天记录</span>
       </div>
     </div>
 
@@ -194,19 +182,12 @@ const tips = useTips();
 const purchaseOrders = ref([]);
 const loading = ref(false);
 const statusFilter = ref('all');
-const timeFilter = ref('3days');
 
 // 状态选项 - 根据 payment_status 字段定义
 const statusOptions = [
   { label: '全部状态', value: 'all' },
   { label: '成功', value: 'success' },
   { label: '失败', value: 'failed' }
-];
-
-// 时间选项
-const timeOptions = [
-  { label: '最近3天', value: '3days' },
-  { label: '今天', value: 'today' }
 ];
 
 // 计算属性
@@ -229,14 +210,8 @@ const filteredOrders = computed(() => {
     filtered = filtered.filter(order => order.payment_status !== 3);
   }
 
-  // 时间筛选 - 使用 created_at（最多展示最近 3 天）
-  const now = new Date();
-  const cutoff = new Date(now);
-  if (timeFilter.value === 'today') {
-    cutoff.setHours(0, 0, 0, 0);
-  } else {
-    cutoff.setDate(now.getDate() - 3);
-  }
+  const cutoff = new Date();
+  cutoff.setDate(cutoff.getDate() - 3);
   filtered = filtered.filter(order => new Date(order.created_at) >= cutoff);
 
   return filtered.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
@@ -289,11 +264,6 @@ const goToRecharge = () => {
 };
 
 watch(statusFilter, () => {
-  pagination.page = 1;
-  loadPurchaseOrders();
-});
-
-watch(timeFilter, () => {
   pagination.page = 1;
   loadPurchaseOrders();
 });
@@ -448,8 +418,19 @@ onMounted(() => {
   padding: 24px;
   margin-bottom: 24px;
   display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 24px;
   flex-wrap: wrap;
+}
+
+.window-hint {
+  font-size: 12px;
+  color: var(--on-surface-variant);
+  background: var(--surface-container);
+  padding: 6px 14px;
+  border-radius: 999px;
+  white-space: nowrap;
 }
 
 .filter-group {

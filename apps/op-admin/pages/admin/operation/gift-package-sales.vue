@@ -390,7 +390,8 @@ const categoryOptions = [
   { label: '每日消费', value: 'daily' },
   { label: '累计消费', value: 'cumulative' },
   { label: '限时礼包', value: 'limited' },
-  { label: '限期礼包', value: 'scheduled' }
+  { label: '限期礼包', value: 'scheduled' },
+  { label: '今天充值奖励', value: 'today_recharge_reward' }
 ];
 
 // 表格列配置
@@ -477,7 +478,8 @@ const getCategoryColor = (category) => {
     daily: 'orange',
     cumulative: 'purple',
     limited: 'red',
-    scheduled: 'pink'
+    scheduled: 'pink',
+    today_recharge_reward: 'amber'
   };
   return colorMap[category] || 'gray';
 };
@@ -491,7 +493,8 @@ const getCategoryLabel = (category) => {
     daily: '每日消费',
     cumulative: '累计消费',
     limited: '限时礼包',
-    scheduled: '限期礼包'
+    scheduled: '限期礼包',
+    today_recharge_reward: '今天充值奖励'
   };
   return labelMap[category] || category;
 };

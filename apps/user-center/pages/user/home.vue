@@ -31,6 +31,10 @@
           <span class="qa-icon">🎁</span>
           <span>商城</span>
         </button>
+        <button class="qa-btn" @click="goToRechargeWelfare">
+          <span class="qa-icon">🎉</span>
+          <span>充值福利</span>
+        </button>
         <button class="qa-btn" @click="goToRechargeRecords">
           <span class="qa-icon">📋</span>
           <span>充值记录</span>
@@ -45,7 +49,7 @@
           <span>💰</span>
         </div>
         <div class="stat-body">
-          <p class="stat-label">近3天充值</p>
+          <p class="stat-label">累计充值</p>
           <p class="stat-value">¥{{ formatRecharge(stats.totalRecharge) }}</p>
         </div>
       </div>
@@ -54,7 +58,7 @@
           <span>🛒</span>
         </div>
         <div class="stat-body">
-          <p class="stat-label">近3天购买</p>
+          <p class="stat-label">购买次数</p>
           <p class="stat-value">{{ stats.purchaseCount }}<small>次</small></p>
         </div>
       </div>
@@ -124,6 +128,7 @@ const refreshBalance = async () => {
 const recharge = () => router.push('/user/cashier');
 const goToMall = () => router.push('/user/mall');
 const goToRechargeRecords = () => router.push('/user/recharge');
+const goToRechargeWelfare = () => router.push('/user/recharge-welfare');
 const viewAllOrders = () => router.push('/user/orders');
 
 const loadUserData = async () => {
@@ -207,12 +212,13 @@ onMounted(async () => {
 
 .quick-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   position: relative;
 }
 
 .qa-btn {
-  flex: 1;
+  flex: 1 1 88px;
   display: flex; align-items: center; justify-content: center; gap: 6px;
   padding: 12px 8px;
   background: rgba(255,255,255,0.18);
@@ -220,6 +226,7 @@ onMounted(async () => {
   border-radius: var(--radius-md);
   color: #fff;
   font-size: 13px; font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
   transition: all 0.2s;
 }

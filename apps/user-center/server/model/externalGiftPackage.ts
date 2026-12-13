@@ -58,7 +58,7 @@ export const getAllActiveGiftPackages = async () => {
                 WHERE is_active = 1 
                 AND (start_time IS NULL OR start_time <= NOW()) 
                 AND (end_time IS NULL OR end_time >= NOW()) 
-                AND category NOT IN ('daily', 'cumulative')
+                AND category NOT IN ('daily', 'cumulative', 'today_recharge_reward')
                 ORDER BY sort_order DESC, created_at DESC`,
     }) as ExternalGiftPackage[];
 
@@ -138,6 +138,10 @@ export const checkUserCanPurchase = async (thirdparty_uid: string, package_id: n
 
     if (giftPackage.category === 'daily' || giftPackage.category === 'cumulative') {
         return { canPurchase: false, reason: '消费奖励礼包按条件自动发放，不支持购买' };
+    }
+
+    if (giftPackage.category === 'today_recharge_reward') {
+        return { canPurchase: false, reason: '该礼包为今日充值福利，请前往充值福利页面领取' };
     }
 
     console.log(`[限购检查] 礼包信息 - 名称: ${giftPackage.package_name}, 分类: ${giftPackage.category}, 限购: ${giftPackage.max_per_user}`);
@@ -295,14 +299,15 @@ export const createPurchaseRecord = async (record: Omit<GiftPackagePurchaseRecor
     return result;
 };
 
-// 获取用户购买记录（只显示最近3天）
-export const getUserPurchaseRecords = async (thirdparty_uid: string, page = 1, pageSize = 10) => {
+// 获取用户购买记录（支持限制最近天数，默认最近3天）
+export const getUserPurchaseRecords = async (thirdparty_uid: string, page = 1, pageSize = 10, daysLimit = 3) => {
     const offset = (page - 1) * pageSize;
+    const daysFilter = daysLimit && daysLimit > 0 ? `AND created_at >= DATE_SUB(NOW(), INTERVAL ${Math.floor(daysLimit)} DAY)` : '';
 
     const records = await sql({
         query: `SELECT * FROM giftpackagepurchaserecords 
                 WHERE thirdparty_uid = ? 
-                AND created_at >= DATE_SUB(NOW(), INTERVAL 3 DAY)
+                ${daysFilter}
                 ORDER BY created_at DESC 
                 LIMIT ?, ?`,
         values: [thirdparty_uid, offset, pageSize],
@@ -311,10 +316,11 @@ export const getUserPurchaseRecords = async (thirdparty_uid: string, page = 1, p
     return records;
 };
 
-// 获取用户购买记录总数（只统计最近3天）
-export const getUserPurchaseRecordsCount = async (thirdparty_uid: string) => {
+// 获取用户购买记录总数（支持限制最近天数，默认最近3天）
+export const getUserPurchaseRecordsCount = async (thirdparty_uid: string, daysLimit = 3) => {
+    const daysFilter = daysLimit && daysLimit > 0 ? `AND created_at >= DATE_SUB(NOW(), INTERVAL ${Math.floor(daysLimit)} DAY)` : '';
     const result = await sql({
-        query: 'SELECT COUNT(*) as total FROM giftpackagepurchaserecords WHERE thirdparty_uid = ? AND created_at >= DATE_SUB(NOW(), INTERVAL 3 DAY)',
+        query: `SELECT COUNT(*) as total FROM giftpackagepurchaserecords WHERE thirdparty_uid = ? ${daysFilter}`,
         values: [thirdparty_uid],
     }) as any[];
 
@@ -756,6 +762,9 @@ export const deliverPackageToGameViaIDIP = async (purchaseRecordId: number, serv
         const serial = `${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
 
         // 构造 IDIP 请求体
+        const mailContent = giftPackage.category === 'today_recharge_reward'
+            ? `您领取的今日充值福利【${giftPackage.package_name}】已到账，请查收！`
+            : `您购买的${giftPackage.package_name}已到账，请查收！`;
         const idipPayload = {
             head: {
                 Cmdid: 4283,
@@ -769,7 +778,7 @@ export const deliverPackageToGameViaIDIP = async (purchaseRecordId: number, serv
                 RoleId: actualRoleId, // 使用购买记录中的 thirdparty_uid（角色UUID）
                 Serial: serial,
                 MailTitle: encodeURIComponent(giftPackage.package_name || '系统发放'),
-                MailContent: encodeURIComponent(`您购买的${giftPackage.package_name}已到账，请查收！`),
+                MailContent: encodeURIComponent(mailContent),
                 SendItemList: sendItemList
             }
         };
