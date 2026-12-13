@@ -13,7 +13,7 @@
           <UIcon name="i-heroicons-currency-dollar" />
         </div>
                   <div class="stat-content">
-            <h3>近3天消费(平台币)</h3>
+            <h3>累计消费(平台币)</h3>
             <p class="stat-value">
               <img src="/logo-warm.svg" alt="平台币" class="stat-coin-icon" />
               {{ formatCoins(totalSpent) }}
@@ -26,7 +26,7 @@
             <UIcon name="i-heroicons-shopping-cart" />
           </div>
           <div class="stat-content">
-            <h3>近3天购买次数</h3>
+            <h3>购买次数</h3>
             <p class="stat-value">{{ purchaseCount }}次</p>
           </div>
       </div>

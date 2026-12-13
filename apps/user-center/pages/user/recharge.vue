@@ -5,14 +5,14 @@
       <div class="stat-card">
         <div class="stat-icon" style="background: linear-gradient(135deg,var(--primary),var(--primary-container))">💰</div>
         <div>
-          <p class="stat-label">近3天充值</p>
+          <p class="stat-label">累计充值</p>
           <p class="stat-value">¥{{ formatBalance(totalRecharge) }}</p>
         </div>
       </div>
       <div class="stat-card">
         <div class="stat-icon" style="background: linear-gradient(135deg,var(--secondary-dim),var(--secondary))">📊</div>
         <div>
-          <p class="stat-label">近3天充值次数</p>
+          <p class="stat-label">充值次数</p>
           <p class="stat-value">{{ rechargeCount }}<small>次</small></p>
         </div>
       </div>
@@ -96,10 +96,8 @@ const statusOptions = [
   { label: '已完成', value: '3' }
 ];
 
-const totalRecharge = computed(() =>
-  rechargeRecords.value.filter(r => r.payment_status === 3).reduce((t, r) => t + parseFloat(r.amount || 0), 0)
-);
-const rechargeCount = computed(() => rechargeRecords.value.filter(r => r.payment_status === 3).length);
+const totalRecharge = ref(0);
+const rechargeCount = ref(0);
 
 const filteredRecords = computed(() => {
   let f = rechargeRecords.value;
@@ -186,9 +184,13 @@ const loadRechargeRecords = async () => {
         created_at: r.created_at,
         completed_at: r.payment_status === 3 ? r.notify_at || r.created_at : null
       }));
+      totalRecharge.value = Number(res.data.totalRecharge ?? rechargeRecords.value.filter(r => r.payment_status === 3).reduce((t, r) => t + parseFloat(r.amount || 0), 0));
+      rechargeCount.value = Number(res.data.totalCount ?? rechargeRecords.value.filter(r => r.payment_status === 3).length);
     } else {
       tips.error(res.message || '获取充值记录失败');
       rechargeRecords.value = [];
+      totalRecharge.value = 0;
+      rechargeCount.value = 0;
     }
   } catch {
     tips.error('加载充值记录失败');
