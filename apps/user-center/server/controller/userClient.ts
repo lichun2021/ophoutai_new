@@ -753,7 +753,7 @@ export const getUserRechargeHistory = defineEventHandler(async (event) => {
             values: [user_id, offset, pageSize],
         });
 
-        // 获取总数（只统计最近 3 天，用于列表分页）
+        // 获取总数（只统计最近 3 天，用于列表分页；WAO 不向玩家暴露3天前的历史累计充值和笔数）
         const countResult = await sql({
             query: `SELECT COUNT(*) as total FROM paymentrecords 
                    WHERE user_id = ? AND payment_status = 3
@@ -762,25 +762,12 @@ export const getUserRechargeHistory = defineEventHandler(async (event) => {
             values: [user_id],
         }) as any[];
 
-        // 获取完整累计充值金额与次数（不受3天记录展示窗口限制）
-        const fullSummaryResult = await sql({
-            query: `SELECT COALESCE(SUM(amount), 0) as total_recharge, COUNT(*) as total_count
-                   FROM paymentrecords
-                   WHERE user_id = ? AND payment_status = 3
-                   AND (payment_way NOT LIKE '%平台币%' OR payment_way IS NULL OR payment_way = '')`,
-            values: [user_id],
-        }) as any[];
-
         const total = countResult[0]?.total || 0;
-        const totalRecharge = Number(fullSummaryResult[0]?.total_recharge || 0);
-        const totalCount = Number(fullSummaryResult[0]?.total_count || 0);
 
         return {
             code: 200,
             data: {
                 records,
-                totalRecharge,
-                totalCount,
                 pagination: {
                     page,
                     pageSize,
@@ -867,7 +854,7 @@ export const getUserPlatformCoinSpendHistory = defineEventHandler(async (event) 
             values: whereValues,
         }) as any[];
 
-        // 获取完整累计已完成订单数量（不受3天记录展示窗口限制）
+        // 获取已完成订单数量（WAO 仅统计最近 3 天）
         const completedCountResult = await sql({
             query: `SELECT COUNT(*) as completed 
                    FROM paymentrecords 
@@ -875,7 +862,8 @@ export const getUserPlatformCoinSpendHistory = defineEventHandler(async (event) 
                      AND payment_way = '平台币'
                      AND payment_status = 3
                      AND role_id IS NOT NULL
-                     AND TRIM(role_id) <> ''`,
+                     AND TRIM(role_id) <> ''
+                     AND ${PLAYER_HISTORY_CONDITION}`,
             values: [user_id],
         }) as any[];
 
@@ -886,7 +874,8 @@ export const getUserPlatformCoinSpendHistory = defineEventHandler(async (event) 
                      AND payment_way = '平台币'
                      AND payment_status = 3
                      AND role_id IS NOT NULL
-                     AND TRIM(role_id) <> ''`,
+                     AND TRIM(role_id) <> ''
+                     AND ${PLAYER_HISTORY_CONDITION}`,
             values: [user_id],
         }) as any[];
 
@@ -947,20 +936,22 @@ export const getUserHomeStats = defineEventHandler(async (event) => {
             };
         }
 
-        // 获取完整累计充值金额（真实充值：排除平台币支付，只统计支付宝、微信等现金充值）
+        // 获取近 3 天充值金额（WAO 不向玩家暴露3天前历史累计）
         const totalRechargeResult = await sql({
             query: `SELECT SUM(amount) as total FROM paymentrecords 
                    WHERE user_id = ? AND payment_status = 3
-                   AND (payment_way NOT LIKE '%平台币%' OR payment_way IS NULL OR payment_way = '')`,
+                   AND (payment_way NOT LIKE '%平台币%' OR payment_way IS NULL OR payment_way = '')
+                   AND ${PLAYER_HISTORY_CONDITION}`,
             values: [user_id],
         }) as any[];
 
         const totalRecharge = totalRechargeResult[0]?.total || 0;
 
-        // 获取完整累计购买次数（payment_way是"平台币"且已完成的记录）
+        // 获取近 3 天购买次数（payment_way是"平台币"且已完成的记录）
         const purchaseCountResult = await sql({
             query: `SELECT COUNT(*) as count FROM paymentrecords 
-                   WHERE user_id = ? AND payment_way = '平台币' AND payment_status = 3`,
+                   WHERE user_id = ? AND payment_way = '平台币' AND payment_status = 3
+                   AND ${PLAYER_HISTORY_CONDITION}`,
             values: [user_id],
         }) as any[];
 
@@ -1021,20 +1012,22 @@ export const getUserStats = defineEventHandler(async (event) => {
             };
         }
 
-        // 获取完整累计充值金额（真实充值：排除平台币支付）
+        // 获取近 3 天充值金额（WAO 不向玩家暴露3天前历史累计）
         const totalRechargeResult = await sql({
             query: `SELECT SUM(amount) as total FROM paymentrecords 
                    WHERE user_id = ? AND payment_status = 3
-                   AND (payment_way NOT LIKE '%平台币%' OR payment_way IS NULL OR payment_way = '')`,
+                   AND (payment_way NOT LIKE '%平台币%' OR payment_way IS NULL OR payment_way = '')
+                   AND ${PLAYER_HISTORY_CONDITION}`,
             values: [user_id],
         }) as any[];
 
         const totalRecharge = totalRechargeResult[0]?.total || 0;
 
-        // 获取完整累计购买次数（使用平台币的消费次数）
+        // 获取近 3 天购买次数（使用平台币的消费次数）
         const purchaseCountResult = await sql({
             query: `SELECT COUNT(*) as count FROM paymentrecords 
-                   WHERE user_id = ? AND payment_way = '平台币' AND payment_status = 3`,
+                   WHERE user_id = ? AND payment_way = '平台币' AND payment_status = 3
+                   AND ${PLAYER_HISTORY_CONDITION}`,
             values: [user_id],
         }) as any[];
 

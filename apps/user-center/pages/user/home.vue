@@ -49,7 +49,7 @@
           <span>💰</span>
         </div>
         <div class="stat-body">
-          <p class="stat-label">累计充值</p>
+          <p class="stat-label">近3天充值</p>
           <p class="stat-value">¥{{ formatRecharge(stats.totalRecharge) }}</p>
         </div>
       </div>
@@ -58,7 +58,7 @@
           <span>🛒</span>
         </div>
         <div class="stat-body">
-          <p class="stat-label">购买次数</p>
+          <p class="stat-label">近3天购买</p>
           <p class="stat-value">{{ stats.purchaseCount }}<small>次</small></p>
         </div>
       </div>

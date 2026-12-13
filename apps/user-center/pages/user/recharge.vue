@@ -1,23 +1,5 @@
 <template>
   <div class="recharge-page">
-    <!-- 顶部统计 -->
-    <div class="stats-row">
-      <div class="stat-card">
-        <div class="stat-icon" style="background: linear-gradient(135deg,var(--primary),var(--primary-container))">💰</div>
-        <div>
-          <p class="stat-label">累计充值</p>
-          <p class="stat-value">¥{{ formatBalance(totalRecharge) }}</p>
-        </div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-icon" style="background: linear-gradient(135deg,var(--secondary-dim),var(--secondary))">📊</div>
-        <div>
-          <p class="stat-label">充值次数</p>
-          <p class="stat-value">{{ rechargeCount }}<small>次</small></p>
-        </div>
-      </div>
-    </div>
-
     <!-- 筛选栏 -->
     <div class="filter-bar">
       <div class="filter-group">
@@ -93,9 +75,6 @@ const statusOptions = [
   { label: '失败', value: '2' },
   { label: '已完成', value: '3' }
 ];
-
-const totalRecharge = ref(0);
-const rechargeCount = ref(0);
 
 const filteredRecords = computed(() => {
   let f = rechargeRecords.value;
@@ -182,13 +161,9 @@ const loadRechargeRecords = async () => {
         created_at: r.created_at,
         completed_at: r.payment_status === 3 ? r.notify_at || r.created_at : null
       }));
-      totalRecharge.value = Number(res.data.totalRecharge ?? rechargeRecords.value.filter(r => r.payment_status === 3).reduce((t, r) => t + parseFloat(r.amount || 0), 0));
-      rechargeCount.value = Number(res.data.totalCount ?? rechargeRecords.value.filter(r => r.payment_status === 3).length);
     } else {
       tips.error(res.message || '获取充值记录失败');
       rechargeRecords.value = [];
-      totalRecharge.value = 0;
-      rechargeCount.value = 0;
     }
   } catch {
     tips.error('加载充值记录失败');
@@ -209,22 +184,6 @@ onUnmounted(() => {
 
 <style scoped>
 .recharge-page { display: flex; flex-direction: column; gap: 16px; }
-
-.stats-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-
-.stat-card {
-  background: var(--surface-container); /* no-line rule */;
-  border-radius: 16px; padding: 18px;
-  display: flex; align-items: center; gap: 14px;
-}
-.stat-icon {
-  width: 46px; height: 46px; border-radius: var(--radius-sm);
-  display: flex; align-items: center; justify-content: center;
-  font-size: 22px; flex-shrink: 0;
-}
-.stat-label { margin: 0 0 4px; font-size: 12px; color: var(--on-surface-variant); }
-.stat-value { margin: 0; font-size: 22px; font-weight: 800; color: var(--on-surface); }
-.stat-value small { font-size: 13px; font-weight: 500; color: var(--on-surface-variant); margin-left: 2px; }
 
 .filter-bar {
   background: var(--surface-container); /* no-line rule */;
@@ -307,7 +266,6 @@ onUnmounted(() => {
 .query-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
 @media (max-width: 480px) {
-  .stats-row { grid-template-columns: 1fr 1fr; }
   .filter-bar { flex-direction: column; gap: 12px; }
   .filter-group { width: 100%; justify-content: space-between; }
   .filter-select { flex: 1; }

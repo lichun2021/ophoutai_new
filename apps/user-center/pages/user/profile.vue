@@ -42,14 +42,14 @@
       <div class="stat-card stat-secondary">
         <span class="stat-emoji">📊</span>
         <div>
-          <p class="stat-label">总充值</p>
+          <p class="stat-label">近3天充值</p>
           <p class="stat-value">¥{{ formatAmount(userStats?.total_recharge || 0) }}</p>
         </div>
       </div>
       <div class="stat-card stat-accent">
         <span class="stat-emoji">🎁</span>
         <div>
-          <p class="stat-label">购买次数</p>
+          <p class="stat-label">近3天购买</p>
           <p class="stat-value">{{ userStats?.total_purchases || 0 }}<small>次</small></p>
         </div>
       </div>
