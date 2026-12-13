@@ -45,18 +45,15 @@ export default defineEventHandler(async (event) => {
       path.startsWith('/api/payment/steam-notify') ||
       // 内部API（供后台脚本调用，无需认证）
       path.startsWith('/api/internal/') ||
-      // 登录/注册/校验（对外开放以便登录流程）
+      // 登录/校验（对外开放以便登录流程；注册入口已统一下线至 user-center）
       path === '/api/admin/login' ||
       path === '/api/admin/logout' ||
       path === '/api/user/login' ||
-      path === '/api/user/register' ||
       path === '/api/user/check-channel' ||
       path === '/api/user/check' ||
       // Google 2FA 绑定（对外开放以便初始化流程）
       path === '/api/admin/2fa/generate' ||
       path === '/api/admin/2fa/confirm' ||
-      // 第三方 token 下发（外部触发的快速注册）
-      path === '/api/user/token' ||
       // CDK 兑换（对外开放）
       path === '/api/client/cdk/redeem' ||
       // CDK 服务器列表（对外开放，用于CDK页拉取区服）
