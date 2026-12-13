@@ -6,6 +6,7 @@ import * as UserClientCtrl from '../controller/userClient';
 import * as CDKCtrl from '../controller/cdk';
 import * as BenefitsCtrl from '../controller/benefits';
 import * as LandingCtrl from '../controller/landing';
+import * as RechargeWelfareCtrl from '../controller/rechargeWelfare';
 import { listActive, listCdkRedeemable } from '../model/gameServers';
 import * as SystemParamsCtrl from '../controller/systemParams';
 import * as PaymentSettingsCtrl from '../controller/paymentSettings';
@@ -317,6 +318,11 @@ router.get('/client/spend-history', withLogging(UserClientCtrl.getUserPlatformCo
 router.get('/client/benefits/monthly-card/status', withLogging(BenefitsCtrl.getMonthlyCardStatus, '权益-月卡状态'));
 router.post('/client/benefits/monthly-card/claim', withLogging(BenefitsCtrl.claimMonthlyCard, '权益-领取月卡'));
 // 签到功能已停用
+
+// ========== 每日充值福利接口 ==========
+
+router.get('/client/recharge-welfare/status', withLogging(RechargeWelfareCtrl.getRechargeWelfareStatus, '充值福利-查询今日状态'));
+router.post('/client/recharge-welfare/claim', withLogging(RechargeWelfareCtrl.claimRechargeWelfare, '充值福利-领取档位礼包'));
 
 // ========== 角色信息 ==========
 

@@ -26,11 +26,8 @@
           <template #label>{{ statusOptions.find(o => o.value === statusFilter)?.label || '全部' }}</template>
         </USelectMenu>
       </div>
-      <div class="filter-group">
-        <label class="filter-label">时间</label>
-        <USelectMenu v-model="timeFilter" :options="timeOptions" value-attribute="value" option-attribute="label" class="filter-select">
-          <template #label>{{ timeOptions.find(o => o.value === timeFilter)?.label || '全部' }}</template>
-        </USelectMenu>
+      <div class="window-hint">
+        <span>仅展示最近 3 天记录</span>
       </div>
     </div>
 
@@ -42,7 +39,7 @@
       </div>
       <div v-else-if="filteredRecords.length === 0" class="center-box">
         <span style="font-size:48px">📭</span>
-        <p>暂无充值记录</p>
+        <p>近3天暂无充值记录</p>
         <button class="mini-btn" @click="goToRecharge">立即充值</button>
       </div>
       <div v-else class="record-list">
@@ -87,7 +84,6 @@ const tips = useTips();
 const rechargeRecords = ref([]);
 const loading = ref(false);
 const statusFilter = ref('all');
-const timeFilter = ref('all');
 const queryLoading = ref({});
 const queryCooldowns = ref({});
 const cooldownTimers = ref({});
@@ -100,17 +96,8 @@ const statusOptions = [
   { label: '已完成', value: '3' }
 ];
 
-const timeOptions = [
-  { label: '全部时间', value: 'all' },
-  { label: '最近7天', value: '7days' },
-  { label: '最近30天', value: '30days' },
-  { label: '最近3个月', value: '3months' }
-];
-
-const totalRecharge = computed(() =>
-  rechargeRecords.value.filter(r => r.payment_status === 3).reduce((t, r) => t + parseFloat(r.amount || 0), 0)
-);
-const rechargeCount = computed(() => rechargeRecords.value.filter(r => r.payment_status === 3).length);
+const totalRecharge = ref(0);
+const rechargeCount = ref(0);
 
 const filteredRecords = computed(() => {
   let f = rechargeRecords.value;
@@ -118,13 +105,9 @@ const filteredRecords = computed(() => {
     const v = parseInt(statusFilter.value);
     f = f.filter(r => r.payment_status === v);
   }
-  if (timeFilter.value !== 'all') {
-    const now = new Date(); const cutoff = new Date();
-    if (timeFilter.value === '7days') cutoff.setDate(now.getDate() - 7);
-    else if (timeFilter.value === '30days') cutoff.setDate(now.getDate() - 30);
-    else if (timeFilter.value === '3months') cutoff.setMonth(now.getMonth() - 3);
-    f = f.filter(r => new Date(r.created_at) >= cutoff);
-  }
+  const cutoff = new Date();
+  cutoff.setDate(cutoff.getDate() - 3);
+  f = f.filter(r => new Date(r.created_at) >= cutoff);
   return f.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
 });
 
@@ -201,9 +184,13 @@ const loadRechargeRecords = async () => {
         created_at: r.created_at,
         completed_at: r.payment_status === 3 ? r.notify_at || r.created_at : null
       }));
+      totalRecharge.value = Number(res.data.totalRecharge ?? rechargeRecords.value.filter(r => r.payment_status === 3).reduce((t, r) => t + parseFloat(r.amount || 0), 0));
+      rechargeCount.value = Number(res.data.totalCount ?? rechargeRecords.value.filter(r => r.payment_status === 3).length);
     } else {
       tips.error(res.message || '获取充值记录失败');
       rechargeRecords.value = [];
+      totalRecharge.value = 0;
+      rechargeCount.value = 0;
     }
   } catch {
     tips.error('加载充值记录失败');
@@ -244,11 +231,16 @@ onUnmounted(() => {
 .filter-bar {
   background: var(--surface-container); /* no-line rule */;
   border-radius: 16px; padding: 16px 20px;
-  display: flex; gap: 20px; flex-wrap: wrap;
+  display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
 }
 .filter-group { display: flex; align-items: center; gap: 10px; }
 .filter-label { font-size: 13px; color: var(--on-surface-variant); font-weight: 500; white-space: nowrap; }
 .filter-select { min-width: 140px; }
+.window-hint {
+  font-size: 12px; color: var(--on-surface-variant);
+  background: var(--surface-container-low);
+  padding: 6px 12px; border-radius: 999px; white-space: nowrap;
+}
 
 .record-area { display: flex; flex-direction: column; gap: 12px; }
 
