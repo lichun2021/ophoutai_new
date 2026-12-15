@@ -21,6 +21,10 @@ const getTodayRange = () => {
 };
 
 import { getChinaDateString, getChinaYesterdayString } from '../utils/timezone';
+import { buildExcludeAlipaySuccessSql } from './rechargeFilter';
+
+const EXCLUDE_ALIPAY_SUCCESS_SQL = buildExcludeAlipaySuccessSql();
+const EXCLUDE_ALIPAY_SUCCESS_PR_SQL = buildExcludeAlipaySuccessSql('pr');
 
 /**
  * 获取今日综合统计数据
@@ -28,16 +32,17 @@ import { getChinaDateString, getChinaYesterdayString } from '../utils/timezone';
 export const getTodayStats = async () => {
     const today = getChinaDateString();
 
-    // 查询今日充值数据（与后台逻辑一致：payment_status = 3 表示成功，排除平台币支付）
+    // 查询今日充值数据（与后台逻辑一致：payment_status = 3 表示成功，排除平台币支付及支付宝成功订单）
     const rechargeQuery = `
         SELECT 
             COUNT(*) as total_orders,
             COUNT(DISTINCT user_id) as unique_users,
-            SUM(CASE WHEN payment_status = 3 THEN amount ELSE 0 END) as success_amount,
-            SUM(CASE WHEN payment_status = 3 THEN 1 ELSE 0 END) as success_orders
+            COALESCE(SUM(CASE WHEN payment_status = 3 THEN amount ELSE 0 END), 0) as success_amount,
+            COALESCE(SUM(CASE WHEN payment_status = 3 THEN 1 ELSE 0 END), 0) as success_orders
         FROM paymentrecords
         WHERE DATE(created_at) = ?
         AND (payment_way NOT LIKE '%平台币%' OR payment_way IS NULL OR payment_way = '')
+        AND ${EXCLUDE_ALIPAY_SUCCESS_SQL}
     `;
 
     const rechargeResult: any = await sql({
@@ -93,7 +98,7 @@ export const getTodayStats = async () => {
         ? Math.min(100, (retainedUsers / regUsers) * 100)
         : 0;
 
-    // 新增付费用户数：首次付费日 = 今日（排除平台币）
+    // 新增付费用户数：首次付费日 = 今日（排除平台币及支付宝成功订单）
     const newPayQuery = `
         SELECT COUNT(*) AS new_pay_users
         FROM (
@@ -101,6 +106,7 @@ export const getTodayStats = async () => {
             FROM paymentrecords
             WHERE payment_status = 3
               AND (payment_way NOT LIKE '%平台币%' OR payment_way IS NULL OR payment_way = '')
+              AND ${EXCLUDE_ALIPAY_SUCCESS_SQL}
             GROUP BY user_id
             HAVING first_pay_date = ?
         ) t
@@ -111,7 +117,7 @@ export const getTodayStats = async () => {
     });
     const newPayUsers = newPayResult[0]?.new_pay_users || 0;
 
-    // 充值超100用户数：今日累计充值 > 100（排除平台币）
+    // 充值超100用户数：今日累计充值 > 100（排除平台币及支付宝成功订单）
     const highValueQuery = `
         SELECT COUNT(*) AS high_value_users
         FROM (
@@ -119,6 +125,7 @@ export const getTodayStats = async () => {
             FROM paymentrecords
             WHERE payment_status = 3
               AND (payment_way NOT LIKE '%平台币%' OR payment_way IS NULL OR payment_way = '')
+              AND ${EXCLUDE_ALIPAY_SUCCESS_SQL}
               AND DATE(created_at) = ?
             GROUP BY user_id
             HAVING day_amount > 100
@@ -152,7 +159,7 @@ export const getTodayStats = async () => {
 export const getTodayRechargeDetails = async () => {
     const today = getChinaDateString();
 
-    // 1. 今日总体统计（与后台卡片一致）
+    // 1. 今日总体统计（排除平台币与支付宝成功订单）
     const todaySuccessQuery = `
         SELECT 
             COUNT(*) as count,
@@ -161,15 +168,17 @@ export const getTodayRechargeDetails = async () => {
         LEFT JOIN users u ON pr.user_id = u.id 
         WHERE DATE(pr.created_at) = ? AND pr.payment_status = 3
         AND (pr.payment_way NOT LIKE '%平台币%' OR pr.payment_way IS NULL OR pr.payment_way = '')
+        AND ${EXCLUDE_ALIPAY_SUCCESS_PR_SQL}
     `;
 
-    // 现金总订单数（不含平台币）
+    // 现金总订单数（不含平台币与支付宝成功订单）
     const todayCashTotalQuery = `
         SELECT 
             COUNT(*) as count
         FROM paymentrecords pr 
         WHERE DATE(pr.created_at) = ?
         AND (pr.payment_way NOT LIKE '%平台币%' OR pr.payment_way IS NULL OR pr.payment_way = '')
+        AND ${EXCLUDE_ALIPAY_SUCCESS_PR_SQL}
     `;
 
     // 平台币订单数
@@ -187,16 +196,17 @@ export const getTodayRechargeDetails = async () => {
         sql({ query: todayPtbTotalQuery, values: [today] })
     ]);
 
-    // 2. 按支付方式统计
+    // 2. 按支付方式统计（排除支付宝成功订单）
     const paymentWayQuery = `
         SELECT 
             payment_way,
             COUNT(*) as order_count,
-            SUM(CASE WHEN payment_status = 3 THEN amount ELSE 0 END) as success_amount,
-            SUM(CASE WHEN payment_status = 3 THEN 1 ELSE 0 END) as success_count
+            COALESCE(SUM(CASE WHEN payment_status = 3 THEN amount ELSE 0 END), 0) as success_amount,
+            COALESCE(SUM(CASE WHEN payment_status = 3 THEN 1 ELSE 0 END), 0) as success_count
         FROM paymentrecords
         WHERE DATE(created_at) = ?
         AND (payment_way NOT LIKE '%平台币%' OR payment_way IS NULL OR payment_way = '')
+        AND ${EXCLUDE_ALIPAY_SUCCESS_SQL}
         GROUP BY payment_way
         ORDER BY success_amount DESC
     `;
@@ -206,16 +216,17 @@ export const getTodayRechargeDetails = async () => {
         values: [today]
     });
 
-    // 3. 按渠道统计 TOP5
+    // 3. 按渠道统计 TOP5（排除支付宝成功订单）
     const channelQuery = `
         SELECT 
             pr.channel_code,
             COUNT(*) as order_count,
-            SUM(CASE WHEN pr.payment_status = 3 THEN pr.amount ELSE 0 END) as success_amount,
-            SUM(CASE WHEN pr.payment_status = 3 THEN 1 ELSE 0 END) as success_count
+            COALESCE(SUM(CASE WHEN pr.payment_status = 3 THEN pr.amount ELSE 0 END), 0) as success_amount,
+            COALESCE(SUM(CASE WHEN pr.payment_status = 3 THEN 1 ELSE 0 END), 0) as success_count
         FROM paymentrecords pr
         WHERE DATE(pr.created_at) = ?
         AND (pr.payment_way NOT LIKE '%平台币%' OR pr.payment_way IS NULL OR pr.payment_way = '')
+        AND ${EXCLUDE_ALIPAY_SUCCESS_PR_SQL}
         GROUP BY pr.channel_code
         ORDER BY success_amount DESC
         LIMIT 5
