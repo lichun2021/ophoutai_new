@@ -1,349 +1,282 @@
 <template>
-  <div class="landing-page" id="top">
+  <div class="landing-page" id="top" @focusin="handleFormFocusIn" @focusout="handleFormFocusOut">
     <!-- 顶部通栏导航（保留登录态，绝不清除用户会话） -->
     <header class="site-header">
       <div class="container header-inner">
         <a href="#top" class="brand-link" @click.prevent="scrollToSection('top')">
-          <img
-            :src="gameInfo.icon_url || '/images/game-icon-op.png'"
-            :alt="`${gameInfo.game_name} 图标`"
-            class="brand-icon"
-            width="36"
-            height="36"
-          />
-          <div class="brand-text">
-            <span class="brand-title">{{ gameInfo.game_name }}</span>
-            <span class="brand-badge">官方推广页</span>
-          </div>
+          <span class="brand-helm" aria-hidden="true">
+            <svg viewBox="0 0 32 32" width="28" height="28" fill="none">
+              <circle cx="16" cy="16" r="9.5" stroke="#D98A1A" stroke-width="2.6" />
+              <circle cx="16" cy="16" r="3.6" fill="#168AC7" stroke="#E8A938" stroke-width="1.8" />
+              <path
+                d="M16 2.5v5M16 24.5v5M2.5 16h5M24.5 16h5M6.45 6.45l3.55 3.55M22 22l3.55 3.55M25.55 6.45L22 10M10 22l-3.55 3.55"
+                stroke="#C97B12"
+                stroke-width="2.2"
+                stroke-linecap="round"
+              />
+            </svg>
+          </span>
+          <span class="brand-title">{{ displayBrandName }}</span>
         </a>
+
+        <!-- PC 端快捷锚点导航 -->
+        <nav class="desktop-nav" aria-label="页面导航">
+          <a href="#top" class="desktop-nav-link" @click.prevent="scrollToSection('top')">首页</a>
+          <a href="#register" class="desktop-nav-link" @click.prevent="scrollToSection('register')">快速注册</a>
+          <a href="#benefits" class="desktop-nav-link" @click.prevent="scrollToSection('benefits')">会员福利</a>
+          <a href="#features" class="desktop-nav-link" @click.prevent="scrollToSection('features')">版本特色</a>
+          <a href="#contact" class="desktop-nav-link" @click.prevent="openContactCenter()">玩家服务</a>
+        </nav>
 
         <div class="header-actions">
           <template v-if="isPlayerLoggedIn">
             <div class="logged-pill" :title="`当前登录账号：${loggedUsername}`">
               <span class="logged-dot" aria-hidden="true"></span>
               <span class="logged-name">{{ loggedUsername }}</span>
-              <span class="logged-sep" aria-hidden="true">·</span>
-              <span class="logged-coins">{{ formatCoins(loggedBalance) }} 币</span>
+              <span class="logged-sep hide-xs" aria-hidden="true">·</span>
+              <span class="logged-coins hide-xs">{{ formatCoins(loggedBalance) }} 币</span>
             </div>
-            <NuxtLink to="/user/cashier" class="btn btn-soft btn-sm hide-xs">直充</NuxtLink>
-            <NuxtLink to="/user/home" class="btn btn-primary btn-sm">进入会员中心</NuxtLink>
+            <NuxtLink to="/user/home" class="btn-nav-orange">
+              <svg viewBox="0 0 20 20" width="14" height="14" fill="currentColor" aria-hidden="true">
+                <path d="M10 10a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 7a7 7 0 0 1 14 0H3Z" />
+              </svg>
+              <span>会员中心</span>
+            </NuxtLink>
           </template>
           <template v-else>
-            <NuxtLink to="/user/login" class="btn btn-ghost btn-sm">登录</NuxtLink>
-            <button
-              type="button"
-              class="btn btn-primary btn-sm"
-              @click="scrollToSection('register')"
-            >
-              立即注册
-            </button>
+            <NuxtLink to="/user/login" class="btn-nav-orange">
+              <svg viewBox="0 0 20 20" width="14" height="14" fill="currentColor" aria-hidden="true">
+                <path d="M10 10a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 7a7 7 0 0 1 14 0H3Z" />
+              </svg>
+              <span>登录</span>
+            </NuxtLink>
           </template>
         </div>
       </div>
     </header>
 
-    <main class="container main-stack">
-      <!-- 区块 1：头部双宣传图（PC 并排双图，移动端横向 snap 轮播） -->
-      <section class="hero-section" aria-label="游戏精彩宣传图">
-        <div
-          ref="heroTrackRef"
-          class="hero-rail"
-          @scroll.passive="handleHeroScroll"
-        >
-          <article
-            v-for="(banner, idx) in landing.banners"
-            :key="`${banner.image}-${idx}`"
-            class="hero-card"
+    <!-- 区块 1：轻量级 Hero 主视觉（移动端 215–255px 紧凑展示，不占满全屏） -->
+    <section class="hero-band" aria-label="星石大版本主视觉">
+      <div class="hero-frame">
+        <picture>
+          <source
+            media="(max-width: 640px)"
+            srcset="/images/landing/hero-main-sm.webp"
+            type="image/webp"
+          />
+          <img
+            src="/images/landing/hero-main.webp"
+            :alt="`${displayBrandName} 2026年12月星石大版本主视觉`"
+            class="hero-bg-img"
+            width="1280"
+            height="720"
+            fetchpriority="high"
+            decoding="async"
+          />
+        </picture>
+        <div class="hero-scrim" aria-hidden="true"></div>
+        <div class="hero-wave-fade" aria-hidden="true"></div>
+
+        <div class="hero-copy-layer">
+          <div class="hero-copy">
+            <span class="hero-version-pill">
+              <span class="pill-star" aria-hidden="true">✦</span>
+              <span>2026年12月 · 星石大版本</span>
+            </span>
+            <h1 class="hero-headline">
+              一折畅玩，<br />热血再启航！
+            </h1>
+            <p class="hero-tagline">低门槛养成 · 高福利冒险</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <main class="container main-flow">
+      <!-- 区块 2：首屏双按钮行动区 + 渠道状态条 -->
+      <section class="cta-block" aria-label="核心操作入口">
+        <div class="cta-twin-grid">
+          <button type="button" class="cta-btn cta-btn-orange" @click="openDownloadDialog">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14" />
+            </svg>
+            <span>下载游戏</span>
+          </button>
+
+          <NuxtLink
+            v-if="isPlayerLoggedIn"
+            to="/user/home"
+            class="cta-btn cta-btn-navy"
           >
-            <button
-              type="button"
-              class="hero-card-trigger"
-              :aria-label="`查看大图：${banner.title || `${gameInfo.game_name} 宣传图 ${idx + 1}`}`"
-              @click="openLightbox(idx)"
-            >
-              <img
-                :src="banner.image"
-                :alt="banner.title || `${gameInfo.game_name} 宣传图 ${idx + 1}`"
-                class="hero-img"
-                width="1080"
-                height="608"
-                :fetchpriority="idx === 0 ? 'high' : 'auto'"
-                decoding="async"
-                @error="handleBannerError($event, idx)"
-              />
-              <div class="hero-scrim" aria-hidden="true"></div>
-              <div v-if="banner.title || banner.subtitle" class="hero-caption">
-                <span class="hero-kicker">精选展示 {{ idx + 1 }}/{{ landing.banners.length }}</span>
-                <h2 v-if="banner.title" class="hero-title">{{ banner.title }}</h2>
-                <p v-if="banner.subtitle" class="hero-subtitle">{{ banner.subtitle }}</p>
-              </div>
-              <span class="hero-zoom-badge" aria-hidden="true">查看大图</span>
-            </button>
-          </article>
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 8a7 7 0 0 1 14 0" />
+            </svg>
+            <span>会员中心</span>
+          </NuxtLink>
+          <button
+            v-else
+            type="button"
+            class="cta-btn cta-btn-navy"
+            @click="scrollToSection('register')"
+          >
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M15 19a6 6 0 0 0-12 0M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm10-3v6m-3-3h6" />
+            </svg>
+            <span>注册账号</span>
+          </button>
         </div>
 
-        <!-- 移动端轮播圆点 -->
+        <!-- 专属推广渠道状态行 -->
         <div
-          v-if="landing.banners.length > 1"
-          class="hero-dots"
-          role="tablist"
-          aria-label="切换宣传图"
+          class="channel-bar"
+          :class="{
+            'is-valid': channelState.valid,
+            'is-warn': !channelState.valid && !configLoading,
+          }"
         >
-          <button
-            v-for="(_, idx) in landing.banners"
-            :key="idx"
-            type="button"
-            class="hero-dot"
-            :class="{ active: activeBannerIndex === idx }"
-            :aria-label="`第 ${idx + 1} 张宣传图`"
-            :aria-selected="activeBannerIndex === idx"
-            @click="scrollToBanner(idx)"
-          ></button>
+          <span class="channel-divider" aria-hidden="true"></span>
+          <div class="channel-center">
+            <span class="channel-spark" aria-hidden="true">✦</span>
+            <span v-if="configLoading" class="channel-label">正在校验专属推广渠道...</span>
+            <template v-else-if="channelState.valid">
+              <span class="channel-label">专属推广渠道 · 自动绑定</span>
+              <span v-if="urlParams.channel_code" class="channel-code-tag">{{ urlParams.channel_code }}</span>
+              <button type="button" class="channel-copy-btn" @click="copyShareLink">
+                {{ shareCopied ? '已复制' : '分享' }}
+              </button>
+            </template>
+            <span v-else class="channel-label channel-label-warn">
+              {{ channelState.message || '当前链接未携带有效推广码，仍可浏览资讯或留言联系客服' }}
+            </span>
+            <span class="channel-spark" aria-hidden="true">✦</span>
+          </div>
+          <span class="channel-divider" aria-hidden="true"></span>
         </div>
       </section>
 
-      <!-- 区块 2：App 头部信息卡 + 专属邀请条 + 6 宫格快捷导航 -->
-      <section class="surface-card app-hero-card">
-        <div class="app-header-row">
-          <div class="app-identity">
+      <!-- 区块 3：6 项核心功能快捷入口（移动端 3×2，PC 端 6×1，统一 3D 航海道具图标） -->
+      <section class="card-surface quick-grid-card" aria-label="快捷功能导航">
+        <nav class="quick-grid">
+          <button type="button" class="quick-cell" @click="goMemberRoute('/user/cashier')">
             <img
-              :src="gameInfo.icon_url || '/images/game-icon-op.png'"
-              :alt="`${gameInfo.game_name} 图标`"
-              class="app-icon"
-              width="72"
-              height="72"
+              src="/images/landing/icon-recharge.webp"
+              alt=""
+              class="quick-prop-icon"
+              width="48"
+              height="48"
+              decoding="async"
             />
-            <div class="app-meta">
-              <div class="app-title-line">
-                <h1 class="app-name">{{ gameInfo.game_name }}</h1>
-                <span class="device-pill">{{ deviceBadgeText }}</span>
-              </div>
-              <p class="app-subtitle">{{ landing.subtitle }}</p>
-              <div class="tag-list">
-                <span v-for="tag in landing.tags" :key="tag" class="tag-chip">{{ tag }}</span>
-              </div>
-            </div>
-          </div>
-
-          <div class="app-cta-group">
-            <button type="button" class="btn btn-primary btn-lg" @click="openDownloadDialog">
-              <span aria-hidden="true">⬇️</span>
-              <span>游戏下载</span>
-            </button>
-            <NuxtLink
-              v-if="isPlayerLoggedIn"
-              to="/user/home"
-              class="btn btn-secondary btn-lg"
-            >
-              <span aria-hidden="true">⚓</span>
-              <span>会员中心</span>
-            </NuxtLink>
-            <button
-              v-else
-              type="button"
-              class="btn btn-secondary btn-lg"
-              @click="scrollToSection('register')"
-            >
-              <span aria-hidden="true">✨</span>
-              <span>注册账号</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- 专属推广渠道条 -->
-        <div
-          class="channel-strip"
-          :class="{
-            'channel-ok': channelState.valid,
-            'channel-warn': !channelState.valid && !configLoading,
-          }"
-        >
-          <div class="channel-strip-left">
-            <span class="channel-badge">{{ channelState.valid ? '专属邀请' : '提示' }}</span>
-            <span v-if="configLoading" class="channel-text">正在加载推广渠道与游戏配置...</span>
-            <span v-else-if="channelState.valid" class="channel-text">
-              代理码 <strong>{{ urlParams.channel_code }}</strong> · {{ channelState.message }}
-            </span>
-            <span v-else class="channel-text">
-              {{ channelState.message || '当前链接未携带有效代理码，您仍可浏览游戏资讯或在下方联系我们留言。' }}
-            </span>
-          </div>
-          <button
-            v-if="channelState.valid"
-            type="button"
-            class="copy-chip"
-            @click="copyShareLink"
-          >
-            {{ shareCopied ? '已复制链接 ✓' : '复制分享链接' }}
+            <span class="quick-title">会员充值</span>
           </button>
-        </div>
 
-        <!-- 6 宫格功能导航（对标竞品直达结构，全部绑定真实路由或页面锚点） -->
-        <nav class="quick-grid" aria-label="快捷功能导航">
-          <button type="button" class="quick-item" @click="goMemberRoute('/user/cashier')">
-            <span class="quick-icon qi-orange" aria-hidden="true">💳</span>
-            <span class="quick-label">会员充值</span>
-            <span class="quick-desc">1元={{ benefits.ptb_exchange_rate }}币</span>
-          </button>
-          <button type="button" class="quick-item" @click="scrollToSection('register')">
-            <span class="quick-icon qi-coral" aria-hidden="true">📝</span>
-            <span class="quick-label">账号注册</span>
-            <span class="quick-desc">{{ isPlayerLoggedIn ? '已登录' : '极速开号' }}</span>
-          </button>
-          <NuxtLink to="/user/cdk-redeem" class="quick-item">
-            <span class="quick-icon qi-gold" aria-hidden="true">🎟️</span>
-            <span class="quick-label">CDK 兑换</span>
-            <span class="quick-desc">礼包码直领</span>
+          <NuxtLink to="/user/cdk-redeem" class="quick-cell">
+            <img
+              src="/images/landing/icon-cdk.webp"
+              alt=""
+              class="quick-prop-icon"
+              width="48"
+              height="48"
+              decoding="async"
+            />
+            <span class="quick-title">CDK兑换</span>
           </NuxtLink>
+
+          <button type="button" class="quick-cell" @click="goMemberRoute('/user/mall')">
+            <img
+              src="/images/landing/icon-mall.webp"
+              alt=""
+              class="quick-prop-icon"
+              width="48"
+              height="48"
+              decoding="async"
+            />
+            <span class="quick-title">礼包商城</span>
+          </button>
+
           <button
             type="button"
-            class="quick-item"
+            class="quick-cell"
             @click="isPlayerLoggedIn ? router.push('/user/benefits') : scrollToSection('benefits')"
           >
-            <span class="quick-icon qi-teal" aria-hidden="true">⭐</span>
-            <span class="quick-label">月卡权益</span>
-            <span class="quick-desc">每日648币</span>
+            <img
+              src="/images/landing/icon-card.webp"
+              alt=""
+              class="quick-prop-icon"
+              width="48"
+              height="48"
+              decoding="async"
+            />
+            <span class="quick-title">月卡权益</span>
           </button>
-          <button type="button" class="quick-item" @click="goMemberRoute('/user/mall')">
-            <span class="quick-icon qi-rose" aria-hidden="true">🎁</span>
-            <span class="quick-label">礼包商城</span>
-            <span class="quick-desc">超值直购</span>
+
+          <button type="button" class="quick-cell" @click="openContactCenter()">
+            <img
+              src="/images/landing/icon-service.webp"
+              alt=""
+              class="quick-prop-icon"
+              width="48"
+              height="48"
+              decoding="async"
+            />
+            <span class="quick-title">联系客服</span>
           </button>
-          <button type="button" class="quick-item quick-item-highlight" @click="scrollToSection('contact')">
-            <span class="quick-badge">直达</span>
-            <span class="quick-icon qi-mint" aria-hidden="true">💬</span>
-            <span class="quick-label">联系我们</span>
-            <span class="quick-desc">在线留言</span>
+
+          <button type="button" class="quick-cell" @click="scrollToSection('register')">
+            <img
+              src="/images/landing/icon-register.webp"
+              alt=""
+              class="quick-prop-icon"
+              width="48"
+              height="48"
+              decoding="async"
+            />
+            <span class="quick-title">账号注册</span>
           </button>
         </nav>
       </section>
 
-      <!-- 区块 3：双栏信息区（游戏介绍 + 最新公告） -->
-      <section class="two-col-grid" aria-label="游戏介绍与公告">
-        <article id="intro" class="surface-card info-card">
-          <div class="card-head">
-            <span class="card-icon" aria-hidden="true">🧭</span>
-            <h2 class="card-title">游戏介绍</h2>
-          </div>
-          <p class="info-paragraph">{{ landing.intro }}</p>
-        </article>
-
-        <article id="notice" class="surface-card info-card notice-card">
-          <div class="card-head">
-            <span class="card-icon" aria-hidden="true">📢</span>
-            <h2 class="card-title">最新公告</h2>
-          </div>
-          <p class="info-paragraph">{{ landing.notice }}</p>
-        </article>
-      </section>
-
-      <!-- 区块 4：核心转化区（左：福利与新手指引；右：账号注册） -->
-      <section class="two-col-grid core-grid">
-        <!-- 左栏：福利预览 + 3 步指引 -->
-        <div class="left-stack">
-          <article id="benefits" class="surface-card info-card">
-            <div class="card-head-split">
-              <div class="card-head">
-                <span class="card-icon" aria-hidden="true">👑</span>
-                <h2 class="card-title">会员福利与权益</h2>
-              </div>
-              <button
-                type="button"
-                class="text-action-btn"
-                @click="isPlayerLoggedIn ? router.push('/user/benefits') : openBenefitsDialog()"
-              >
-                {{ isPlayerLoggedIn ? '前往权益中心 →' : '查看详情 →' }}
-              </button>
+      <!-- 核心转化区（移动端垂直流，PC 端左注册 + 右福利与公告双栏均衡排布） -->
+      <div class="core-conversion-layout">
+        <!-- 区块 4：快速注册表单模块（移动端标准单列表单，标签在上、输入框 >= 16px 防 Safari 放大） -->
+        <section id="register" class="card-surface register-card" aria-labelledby="register-heading">
+          <div class="register-head">
+            <div class="section-heading-group">
+              <span class="section-icon-blue" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M15 19a6 6 0 0 0-12 0M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm10-3v6m-3-3h6" />
+                </svg>
+              </span>
+              <h2 id="register-heading" class="section-title">快速注册</h2>
             </div>
 
-            <div class="benefit-cards-row">
-              <div class="mini-benefit">
-                <span class="mini-benefit-tag">畅玩月卡</span>
-                <div class="mini-benefit-val">
-                  <strong>{{ benefits.monthly_card.daily_coins }}</strong>
-                  <span>平台币 / 天</span>
-                </div>
-                <p class="mini-benefit-sub">连续 {{ benefits.monthly_card.days }} 天可领 · 仅 ¥{{ benefits.monthly_card.price }}</p>
-              </div>
-              <div class="mini-benefit mini-benefit-teal">
-                <span class="mini-benefit-tag">荣耀终身卡</span>
-                <div class="mini-benefit-val">
-                  <strong>{{ benefits.lifetime_card.daily_coins }}</strong>
-                  <span>平台币 / 天</span>
-                </div>
-                <p class="mini-benefit-sub">永久有效每日领取 · ¥{{ benefits.lifetime_card.price }}</p>
-              </div>
-            </div>
-
-            <ul class="highlight-list">
-              <li v-for="(line, idx) in landing.highlights" :key="idx" class="highlight-item">
-                <span class="highlight-check" aria-hidden="true">✓</span>
-                <span>{{ line }}</span>
-              </li>
-            </ul>
-          </article>
-
-          <article class="surface-card info-card">
-            <div class="card-head">
-              <span class="card-icon" aria-hidden="true">🗺️</span>
-              <h2 class="card-title">3 步快速开始游戏</h2>
-            </div>
-            <ol class="steps-list">
-              <li class="step-item">
-                <span class="step-num">1</span>
-                <div class="step-body">
-                  <h3>创建专属游戏账号</h3>
-                  <p>在右侧填写用户名和密码，自动绑定推广福利渠道。</p>
-                </div>
-              </li>
-              <li class="step-item">
-                <span class="step-num">2</span>
-                <div class="step-body">
-                  <h3>下载配套客户端登录</h3>
-                  <p>点击「游戏下载」安装 Android / iOS 客户端，使用同一账号密码登录。</p>
-                </div>
-              </li>
-              <li class="step-item">
-                <span class="step-num">3</span>
-                <div class="step-body">
-                  <h3>登录会员中心领福利</h3>
-                  <p>支持支付宝/微信自助充值、月卡每日领币与 CDK 礼包兑换。</p>
-                </div>
-              </li>
-            </ol>
-          </article>
-        </div>
-
-        <!-- 右栏：注册卡片（保留登录状态，支持已登录玩家直接进中心或展开注册新号） -->
-        <section id="register" class="surface-card register-card" aria-labelledby="register-heading">
-          <div class="card-head-split">
-            <div class="card-head">
-              <span class="card-icon" aria-hidden="true">⚓</span>
-              <div>
-                <h2 id="register-heading" class="card-title">注册游戏账号</h2>
-                <p class="card-sub">注册后自动同步客户端与会员中心</p>
-              </div>
-            </div>
-            <NuxtLink v-if="!isPlayerLoggedIn" to="/user/login" class="text-action-btn">
-              已有账号？登录
-            </NuxtLink>
+            <!-- 右上角柔和海岸灯塔水彩装饰 SVG -->
+            <svg class="register-coastal-decor" viewBox="0 0 140 44" width="140" height="44" aria-hidden="true">
+              <path d="M0 38 Q30 24 62 32 T140 28 L140 44 L0 44 Z" fill="#E3F2FC" />
+              <path d="M18 39 Q55 29 94 36 T140 34 L140 44 L18 44 Z" fill="#CFE7F8" opacity="0.7" />
+              <path d="M110 30 L113 12 L119 12 L122 30 Z" fill="#B5D8F2" />
+              <rect x="112" y="9" width="8" height="3.5" rx="1" fill="#7FB8E3" />
+              <path d="M111 9 L116 4 L121 9 Z" fill="#5D9FD3" />
+              <circle cx="116" cy="11" r="1.4" fill="#FFBE55" />
+            </svg>
           </div>
 
-          <!-- 已登录状态提示卡（不踢下线，保留全部操作自由） -->
+          <!-- 已登录状态提示卡（绝不自动登出，保留完整自由度） -->
           <div v-if="isPlayerLoggedIn" class="logged-panel">
             <div class="logged-panel-top">
               <div class="logged-avatar">{{ loggedUsername.charAt(0).toUpperCase() || 'U' }}</div>
               <div class="logged-panel-meta">
                 <p class="logged-panel-title">当前已登录：<strong>{{ loggedUsername }}</strong></p>
-                <p class="logged-panel-sub">平台币余额：<strong>{{ formatCoins(loggedBalance) }}</strong> · 您的登录状态已安全保留</p>
+                <p class="logged-panel-sub">
+                  平台币余额：<strong>{{ formatCoins(loggedBalance) }}</strong> · 登录状态已安全保留
+                </p>
               </div>
             </div>
             <div class="logged-panel-actions">
-              <NuxtLink to="/user/home" class="btn btn-primary btn-md">进入会员中心</NuxtLink>
-              <NuxtLink to="/user/cashier" class="btn btn-secondary btn-md">立即充值</NuxtLink>
+              <NuxtLink to="/user/home" class="btn-solid-orange btn-md">进入会员中心</NuxtLink>
+              <NuxtLink to="/user/cashier" class="btn-solid-navy btn-md">立即充值</NuxtLink>
               <button
                 type="button"
-                class="btn btn-ghost btn-md"
+                class="btn-outline-sea btn-md"
                 @click="showRegisterWhileLoggedIn = !showRegisterWhileLoggedIn"
               >
                 {{ showRegisterWhileLoggedIn ? '收起注册表单' : '注册其他账号' }}
@@ -351,428 +284,712 @@
             </div>
           </div>
 
-          <!-- 代理状态提示 -->
+          <!-- 无效推广渠道提醒 -->
           <div
             v-if="(!isPlayerLoggedIn || showRegisterWhileLoggedIn) && !configLoading && !channelState.valid"
-            class="alert-banner alert-error"
+            class="alert-box alert-danger"
             role="alert"
           >
-            <span aria-hidden="true">⚠️</span>
-            <span>{{ channelState.message || '该推广链接无效或缺少代理码，暂时无法注册。如有需要请直接下方留言获取链接。' }}</span>
+            <span>{{ channelState.message || '该推广链接无效或缺少代理码，暂时无法注册。如有需要请点击下方联系客服留言获取。' }}</span>
           </div>
 
-          <!-- 语义化注册表单 -->
+          <!-- 语义化快速注册表单 -->
           <form
             v-if="!isPlayerLoggedIn || showRegisterWhileLoggedIn"
-            class="form-stack"
+            class="reg-form"
+            aria-labelledby="register-heading"
             novalidate
             @submit.prevent="handleRegister"
           >
-            <div class="form-field">
-              <label for="reg-channel" class="field-label">代理推广码</label>
-              <div class="input-shell input-readonly">
-                <span class="input-prefix" aria-hidden="true">🏷️</span>
-                <input
-                  id="reg-channel"
-                  type="text"
-                  class="field-input"
-                  :value="urlParams.channel_code || '未携带推广码'"
-                  readonly
-                  aria-readonly="true"
-                />
-                <span class="readonly-hint">{{ channelState.valid ? '自动绑定' : '需有效链接' }}</span>
-              </div>
-            </div>
-
-            <div class="form-field">
-              <label for="reg-username" class="field-label">用户名 <span class="req">*</span></label>
-              <div class="input-shell">
-                <span class="input-prefix" aria-hidden="true">👤</span>
+            <div class="form-row">
+              <label for="reg-username" class="form-label">用户名</label>
+              <div class="input-box" :class="{ 'has-error': regFieldError === 'username' }">
                 <input
                   id="reg-username"
+                  ref="regUsernameRef"
                   v-model="regForm.username"
                   type="text"
-                  class="field-input"
-                  placeholder="请输入 3-32 位字母/数字用户名"
+                  class="form-input"
+                  placeholder="请输入用户名（3-32位字母、数字或下划线）"
                   maxlength="32"
                   autocomplete="username"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  enterkeyhint="next"
+                  :aria-invalid="regFieldError === 'username' ? 'true' : undefined"
                   :disabled="regLoading || !channelState.valid"
                   required
                 />
               </div>
             </div>
 
-            <div class="form-field">
-              <label for="reg-password" class="field-label">登录密码 <span class="req">*</span></label>
-              <div class="input-shell">
-                <span class="input-prefix" aria-hidden="true">🔒</span>
+            <div class="form-row">
+              <label for="reg-password" class="form-label">登录密码</label>
+              <div class="input-box" :class="{ 'has-error': regFieldError === 'password' }">
                 <input
                   id="reg-password"
+                  ref="regPasswordRef"
                   v-model="regForm.password"
                   :type="showRegPwd ? 'text' : 'password'"
-                  class="field-input"
-                  placeholder="请输入登录密码（至少 6 位）"
+                  class="form-input"
+                  placeholder="请输入登录密码（至少6位，建议字母+数字）"
                   maxlength="64"
                   autocomplete="new-password"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  enterkeyhint="next"
+                  :aria-invalid="regFieldError === 'password' ? 'true' : undefined"
                   :disabled="regLoading || !channelState.valid"
                   required
                 />
                 <button
                   type="button"
-                  class="eye-btn"
-                  :aria-label="showRegPwd ? '隐藏密码' : '显示密码'"
+                  class="pwd-toggle-btn"
+                  :aria-pressed="showRegPwd"
+                  :aria-label="showRegPwd ? '隐藏登录密码' : '显示登录密码'"
                   @click="showRegPwd = !showRegPwd"
                 >
-                  {{ showRegPwd ? '隐藏' : '显示' }}
+                  <svg v-if="showRegPwd" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M2.2 12s3.8-6.5 9.8-6.5S21.8 12 21.8 12s-3.8 6.5-9.8 6.5S2.2 12 2.2 12Z" />
+                    <circle cx="12" cy="12" r="2.8" />
+                  </svg>
+                  <svg v-else viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M3 3l18 18M10.6 10.6a2.5 2.5 0 0 0 3.5 3.5M9.4 5.5A10.2 10.2 0 0 1 12 5.2c6 0 9.8 6.8 9.8 6.8a18.2 18.2 0 0 1-3.4 4.1M6.3 6.9A18.4 18.4 0 0 0 2.2 12s3.8 6.8 9.8 6.8c1.5 0 2.9-.3 4.1-.9" />
+                  </svg>
                 </button>
               </div>
             </div>
 
-            <div class="form-field">
-              <label for="reg-confirm" class="field-label">确认密码 <span class="req">*</span></label>
-              <div class="input-shell">
-                <span class="input-prefix" aria-hidden="true">🔒</span>
+            <div class="form-row">
+              <label for="reg-confirm" class="form-label">确认密码</label>
+              <div class="input-box" :class="{ 'has-error': regFieldError === 'confirm' || isConfirmMismatch }">
                 <input
                   id="reg-confirm"
+                  ref="regConfirmRef"
                   v-model="regForm.confirmPassword"
-                  :type="showRegPwd ? 'text' : 'password'"
-                  class="field-input"
+                  :type="showRegConfirmPwd ? 'text' : 'password'"
+                  class="form-input"
                   placeholder="请再次输入登录密码"
                   maxlength="64"
                   autocomplete="new-password"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  enterkeyhint="next"
+                  :aria-invalid="regFieldError === 'confirm' || isConfirmMismatch ? 'true' : undefined"
                   :disabled="regLoading || !channelState.valid"
                   required
                 />
+                <button
+                  type="button"
+                  class="pwd-toggle-btn"
+                  :aria-pressed="showRegConfirmPwd"
+                  :aria-label="showRegConfirmPwd ? '隐藏确认密码' : '显示确认密码'"
+                  @click="showRegConfirmPwd = !showRegConfirmPwd"
+                >
+                  <svg v-if="showRegConfirmPwd" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M2.2 12s3.8-6.5 9.8-6.5S21.8 12 21.8 12s-3.8 6.5-9.8 6.5S2.2 12 2.2 12Z" />
+                    <circle cx="12" cy="12" r="2.8" />
+                  </svg>
+                  <svg v-else viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M3 3l18 18M10.6 10.6a2.5 2.5 0 0 0 3.5 3.5M9.4 5.5A10.2 10.2 0 0 1 12 5.2c6 0 9.8 6.8 9.8 6.8a18.2 18.2 0 0 1-3.4 4.1M6.3 6.9A18.4 18.4 0 0 0 2.2 12s3.8 6.8 9.8 6.8c1.5 0 2.9-.3 4.1-.9" />
+                  </svg>
+                </button>
               </div>
-              <p
-                v-if="regForm.confirmPassword && regForm.password !== regForm.confirmPassword"
-                class="field-hint field-hint-error"
-              >
+              <p v-if="isConfirmMismatch" class="inline-err-hint" role="alert">
                 两次输入的密码不一致
               </p>
             </div>
 
-            <div class="form-field">
-              <label for="reg-captcha" class="field-label">图形验证码 <span class="req">*</span></label>
-              <div class="captcha-row">
-                <div class="input-shell captcha-input-shell">
-                  <span class="input-prefix" aria-hidden="true">🔑</span>
+            <div class="form-row">
+              <label for="reg-captcha" class="form-label">图形验证码</label>
+              <div class="captcha-inline">
+                <div class="input-box captcha-field-box" :class="{ 'has-error': regFieldError === 'captcha' }">
                   <input
                     id="reg-captcha"
+                    ref="regCaptchaRef"
                     v-model="regForm.captchaInput"
                     type="text"
-                    class="field-input captcha-text-input"
-                    placeholder="4位验证码"
+                    class="form-input captcha-code-input"
+                    placeholder="请输入右侧4位验证码"
                     maxlength="4"
                     autocomplete="off"
+                    autocorrect="off"
+                    autocapitalize="none"
+                    spellcheck="false"
+                    enterkeyhint="done"
+                    :aria-invalid="regFieldError === 'captcha' ? 'true' : undefined"
                     :disabled="regLoading || !channelState.valid || regCaptcha.loading"
                     required
                   />
                 </div>
                 <button
                   type="button"
-                  class="captcha-box"
-                  :title="regCaptcha.error ? '点击重试' : '点击刷新验证码'"
-                  aria-label="刷新注册验证码"
+                  class="captcha-img-btn"
+                  :title="regCaptcha.error ? '点击重试验证码' : '看不清？点击刷新验证码'"
+                  aria-label="刷新注册图形验证码"
                   @click="fetchRegCaptcha"
                 >
                   <img
                     v-if="regCaptcha.image"
                     :src="regCaptcha.image"
-                    class="captcha-img"
+                    class="captcha-graphic"
                     alt="注册图形验证码"
                     draggable="false"
                   />
-                  <span v-else class="captcha-placeholder">
+                  <span v-else class="captcha-fallback">
                     {{ regCaptcha.error ? '点击重试' : '加载中...' }}
                   </span>
                 </button>
               </div>
             </div>
 
-            <div v-if="regErrorMsg" class="alert-banner alert-error" role="alert">
-              <span aria-hidden="true">⚠️</span>
+            <div class="form-row">
+              <label for="reg-channel" class="form-label">推广渠道</label>
+              <div class="input-box input-box-readonly">
+                <input
+                  id="reg-channel"
+                  type="text"
+                  class="form-input form-input-readonly"
+                  :value="channelInputDisplay"
+                  readonly
+                  aria-readonly="true"
+                />
+                <span class="channel-badge-chip" :class="channelState.valid ? 'chip-ok' : 'chip-warn'">
+                  {{ channelState.valid ? '自动绑定' : '需有效链接' }}
+                </span>
+              </div>
+            </div>
+
+            <div v-if="regErrorMsg" class="alert-box alert-danger" role="alert">
               <span>{{ regErrorMsg }}</span>
             </div>
 
             <button
               type="submit"
-              class="btn btn-primary btn-block btn-lg"
-              :disabled="!isRegFormValid || regLoading || configLoading"
+              class="btn-submit-orange"
+              :disabled="regLoading || configLoading || !channelState.valid"
             >
-              <span v-if="!regLoading">立即创建游戏账号</span>
+              <span v-if="!regLoading">立即注册</span>
               <span v-else>正在提交注册...</span>
             </button>
+
+            <div v-if="!isPlayerLoggedIn" class="reg-footer-hint">
+              <span>已有账号？</span>
+              <NuxtLink to="/user/login" class="inline-link">直接登录会员中心</NuxtLink>
+            </div>
           </form>
         </section>
-      </section>
 
-      <!-- 区块 5：通栏「联系我们 & 玩家留言板」（只写不公开列表，仅超管后台可见） -->
-      <section id="contact" class="surface-card contact-section" aria-labelledby="contact-heading">
-        <div class="contact-header">
-          <span class="contact-eyebrow">CONTACT US · 官方直连</span>
-          <h2 id="contact-heading" class="contact-title">联系我们 · 玩家留言板</h2>
-          <p class="contact-subtitle">
-            下载安装遇到问题、咨询首充月卡福利、或洽谈代理合作？留下您的联系方式，官方运营客服第一时间主动回访。
-          </p>
-        </div>
-
-        <div class="contact-grid">
-          <!-- 左侧：官方客服与隐私承诺 -->
-          <aside class="contact-aside">
-            <div class="aside-box aside-box-warm">
-              <h3 class="aside-title">官方直连保障</h3>
-              <ul class="aside-points">
-                <li>
-                  <span class="aside-dot" aria-hidden="true">⚡</span>
-                  <span>留言直达官方运营后台，无需排队等待</span>
-                </li>
-                <li>
-                  <span class="aside-dot" aria-hidden="true">🔐</span>
-                  <span><strong>隐私保护：</strong>您的联系方式仅官方客服回访可见，绝不对外公开</span>
-                </li>
-                <li>
-                  <span class="aside-dot" aria-hidden="true">🎁</span>
-                  <span>支持安装包获取、账号找回、充值核查与代理合作</span>
-                </li>
-              </ul>
-            </div>
-
-            <!-- 若后台配置了 kefu_line 则展示直达客服 -->
-            <div v-if="contactInfo.kefu_line" class="aside-box aside-box-teal">
-              <h3 class="aside-title">在线客服快捷通道</h3>
-              <p class="aside-kefu-text">{{ contactInfo.kefu_line }}</p>
-              <div class="aside-kefu-actions">
-                <a
-                  v-if="isHttpUrl(contactInfo.kefu_line)"
-                  :href="contactInfo.kefu_line"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="btn btn-primary btn-sm"
-                >
-                  直接打开客服
-                </a>
-                <button
-                  type="button"
-                  class="btn btn-soft btn-sm"
-                  @click="copyKefuContact"
-                >
-                  {{ kefuCopied ? '已复制 ✓' : '复制联系方式' }}
-                </button>
-              </div>
-            </div>
-
-            <!-- 快捷咨询场景点击填充 -->
-            <div class="aside-box">
-              <h3 class="aside-title">常见问题一键选择</h3>
-              <div class="quick-topic-list">
-                <button
-                  type="button"
-                  class="quick-topic-btn"
-                  @click="prefillFeedbackTopic('download', '你好，我需要获取最新游戏安装包及安装指导。')"
-                >
-                  📲 获取最新安装包
-                </button>
-                <button
-                  type="button"
-                  class="quick-topic-btn"
-                  @click="prefillFeedbackTopic('payment', '你好，想咨询首充返利、月卡或终身卡福利详情。')"
-                >
-                  💎 咨询充值与福利
-                </button>
-                <button
-                  type="button"
-                  class="quick-topic-btn"
-                  @click="prefillFeedbackTopic('agent', '你好，我想咨询游戏推广代理合作政策。')"
-                >
-                  🤝 代理合作咨询
-                </button>
-              </div>
-            </div>
-          </aside>
-
-          <!-- 右侧：玩家留言表单 -->
-          <div class="contact-form-wrap">
-            <!-- 提交成功回执卡 -->
-            <div v-if="fbSuccessTicket" class="feedback-success-card" role="status" aria-live="polite">
-              <div class="success-icon-circle" aria-hidden="true">✓</div>
-              <h3 class="success-title">留言已收到，我们将尽快联系您！</h3>
-              <p class="success-desc">
-                您的反馈已加密直达官方运营团队，请留意您留下的联系方式好友申请或来电。
-              </p>
-              <div class="ticket-pill">
-                <span class="ticket-label">回执单号</span>
-                <code class="ticket-code">{{ fbSuccessTicket }}</code>
-                <button type="button" class="copy-chip" @click="copyTicketNo">
-                  {{ ticketCopied ? '已复制 ✓' : '复制' }}
-                </button>
-              </div>
-              <button type="button" class="btn btn-secondary btn-md" @click="resetFeedbackForm">
-                继续提交新留言
+        <!-- 右侧堆栈（PC 端与快速注册并排；移动端紧跟在快速注册之后） -->
+        <div class="side-conversion-stack">
+          <!-- 区块 5：会员专属福利（畅玩月卡 + 荣耀终身卡，实时读取后端 benefits 接口数值） -->
+          <section id="benefits" class="benefits-section" aria-label="会员专属福利">
+            <div class="vip-cards-grid">
+              <button
+                type="button"
+                class="vip-card vip-card-monthly"
+                @click="isPlayerLoggedIn ? router.push('/user/benefits') : openBenefitsDialog()"
+              >
+                <img
+                  src="/images/landing/vip-monthly.webp"
+                  alt=""
+                  class="vip-card-bg"
+                  width="720"
+                  height="405"
+                  loading="lazy"
+                  decoding="async"
+                />
+                <span class="vip-card-scrim vip-scrim-blue" aria-hidden="true"></span>
+                <div class="vip-card-content">
+                  <h2 class="vip-card-title">畅玩月卡</h2>
+                  <p class="vip-card-desc">
+                    每日领 <strong class="vip-num-blue">{{ benefits.monthly_card.daily_coins }}</strong> 平台币
+                  </p>
+                  <p class="vip-card-meta">连续 {{ benefits.monthly_card.days }} 天可领</p>
+                  <span class="vip-price-pill">¥{{ benefits.monthly_card.price }}</span>
+                </div>
               </button>
-            </div>
-
-            <!-- 留言表单 -->
-            <form v-else class="form-stack" novalidate @submit.prevent="handleFeedbackSubmit">
-              <div class="form-field">
-                <span id="fb-category-label" class="field-label">咨询分类 <span class="req">*</span></span>
-                <div class="pill-radio-group" role="radiogroup" aria-labelledby="fb-category-label">
-                  <button
-                    v-for="cat in feedbackCategories"
-                    :key="cat.value"
-                    type="button"
-                    role="radio"
-                    :aria-checked="fbForm.category === cat.value"
-                    class="pill-choice"
-                    :class="{ active: fbForm.category === cat.value }"
-                    @click="fbForm.category = cat.value"
-                  >
-                    {{ cat.label }}
-                  </button>
-                </div>
-              </div>
-
-              <div class="contact-input-row">
-                <div class="form-field contact-type-field">
-                  <label for="fb-contact-type" class="field-label">联系方式类型 <span class="req">*</span></label>
-                  <div class="input-shell">
-                    <select
-                      id="fb-contact-type"
-                      v-model="fbForm.contact_type"
-                      class="field-input field-select"
-                      :disabled="fbLoading"
-                    >
-                      <option v-for="ct in contactTypes" :key="ct.value" :value="ct.value">
-                        {{ ct.label }}
-                      </option>
-                    </select>
-                  </div>
-                </div>
-
-                <div class="form-field contact-val-field">
-                  <label for="fb-contact-val" class="field-label">联系号码 <span class="req">*</span></label>
-                  <div class="input-shell">
-                    <input
-                      id="fb-contact-val"
-                      v-model="fbForm.contact_value"
-                      type="text"
-                      :inputmode="fbForm.contact_type === 'phone' || fbForm.contact_type === 'qq' ? 'tel' : 'text'"
-                      class="field-input field-input-plain"
-                      :placeholder="currentContactPlaceholder"
-                      maxlength="100"
-                      :disabled="fbLoading"
-                      required
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div class="form-field">
-                <label for="fb-account-hint" class="field-label">
-                  游戏账号 / 角色名 <span class="opt-tag">（选填）</span>
-                </label>
-                <div class="input-shell">
-                  <span class="input-prefix" aria-hidden="true">🎮</span>
-                  <input
-                    id="fb-account-hint"
-                    v-model="fbForm.account_hint"
-                    type="text"
-                    class="field-input"
-                    placeholder="如已有账号可填写，方便客服更快核对信息"
-                    maxlength="100"
-                    :disabled="fbLoading"
-                  />
-                </div>
-              </div>
-
-              <div class="form-field">
-                <div class="label-row">
-                  <label for="fb-content" class="field-label">留言内容 <span class="req">*</span></label>
-                  <span class="char-counter">{{ fbForm.content.trim().length }} / 500</span>
-                </div>
-                <div class="textarea-shell">
-                  <textarea
-                    id="fb-content"
-                    v-model="fbForm.content"
-                    class="field-textarea"
-                    rows="4"
-                    maxlength="500"
-                    placeholder="请简要描述您遇到的问题或需求（至少 5 个字）..."
-                    :disabled="fbLoading"
-                    required
-                  ></textarea>
-                </div>
-              </div>
-
-              <div class="form-field">
-                <label for="fb-captcha" class="field-label">图形验证码 <span class="req">*</span></label>
-                <div class="captcha-row">
-                  <div class="input-shell captcha-input-shell">
-                    <span class="input-prefix" aria-hidden="true">🔑</span>
-                    <input
-                      id="fb-captcha"
-                      v-model="fbForm.captchaInput"
-                      type="text"
-                      class="field-input captcha-text-input"
-                      placeholder="4位验证码"
-                      maxlength="4"
-                      autocomplete="off"
-                      :disabled="fbLoading || fbCaptcha.loading"
-                      required
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    class="captcha-box"
-                    :title="fbCaptcha.error ? '点击重试' : '点击刷新验证码'"
-                    aria-label="刷新留言验证码"
-                    @click="fetchFbCaptcha"
-                  >
-                    <img
-                      v-if="fbCaptcha.image"
-                      :src="fbCaptcha.image"
-                      class="captcha-img"
-                      alt="留言图形验证码"
-                      draggable="false"
-                    />
-                    <span v-else class="captcha-placeholder">
-                      {{ fbCaptcha.error ? '点击重试' : '加载中...' }}
-                    </span>
-                  </button>
-                </div>
-              </div>
-
-              <div v-if="fbErrorMsg" class="alert-banner alert-error" role="alert">
-                <span aria-hidden="true">⚠️</span>
-                <span>{{ fbErrorMsg }}</span>
-              </div>
 
               <button
-                type="submit"
-                class="btn btn-primary btn-block btn-lg"
-                :disabled="!isFbFormValid || fbLoading"
+                type="button"
+                class="vip-card vip-card-lifetime"
+                @click="isPlayerLoggedIn ? router.push('/user/benefits') : openBenefitsDialog()"
               >
-                <span v-if="!fbLoading">提交留言，等待官方回访</span>
-                <span v-else>正在提交留言...</span>
+                <img
+                  src="/images/landing/vip-lifetime.webp"
+                  alt=""
+                  class="vip-card-bg"
+                  width="720"
+                  height="405"
+                  loading="lazy"
+                  decoding="async"
+                />
+                <span class="vip-card-scrim vip-scrim-gold" aria-hidden="true"></span>
+                <div class="vip-card-content">
+                  <h2 class="vip-card-title vip-title-gold">荣耀终身卡</h2>
+                  <p class="vip-card-desc">
+                    每日领 <strong class="vip-num-gold">{{ benefits.lifetime_card.daily_coins }}</strong> 平台币
+                  </p>
+                  <p class="vip-card-meta">永久有效 · 每日可领</p>
+                  <span class="vip-price-pill">¥{{ benefits.lifetime_card.price }}</span>
+                </div>
               </button>
-            </form>
+            </div>
+          </section>
+
+          <!-- 区块 6：最新公告（完全基于真实 landing-config 数据，不虚构假活动/假日期） -->
+          <section id="notice" class="card-surface notice-card" aria-labelledby="notice-heading">
+            <div class="notice-head">
+              <div class="section-heading-group">
+                <span class="notice-megaphone" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M3 11v2a2 2 0 0 0 2 2h2l5 4V5L7 9H5a2 2 0 0 0-2 2Zm13.5-2.5a5 5 0 0 1 0 7m2.8-9.5a8.5 8.5 0 0 1 0 12" />
+                  </svg>
+                </span>
+                <h2 id="notice-heading" class="section-title-sm">最新公告</h2>
+              </div>
+              <button type="button" class="more-link-btn" @click="openNoticeDialog(0)">
+                <span>查看更多</span>
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M6 3.5 10.5 8 6 12.5" />
+                </svg>
+              </button>
+            </div>
+
+            <ul class="notice-list">
+              <li v-for="(item, idx) in realNoticeEntries" :key="item.key" class="notice-row">
+                <button type="button" class="notice-row-btn" @click="openNoticeDialog(idx)">
+                  <span class="notice-dot" aria-hidden="true"></span>
+                  <span class="notice-row-title">{{ item.title }}</span>
+                  <svg class="notice-chevron" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M6 3.5 10.5 8 6 12.5" />
+                  </svg>
+                </button>
+              </li>
+            </ul>
+          </section>
+        </div>
+      </div>
+
+      <!-- 区块 7：星石大版本 · 航海新篇章（6 张版本特色横向可滑动卡片轮播，带无障碍控制与指示点） -->
+      <section
+        id="features"
+        class="features-section"
+        role="region"
+        aria-roledescription="carousel"
+        aria-labelledby="features-heading"
+      >
+        <div class="features-head">
+          <div class="section-heading-group">
+            <span class="features-helm-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none">
+                <circle cx="12" cy="12" r="7" stroke="#D98A1A" stroke-width="2.1" />
+                <circle cx="12" cy="12" r="2.6" fill="#168AC7" stroke="#E8A938" stroke-width="1.4" />
+                <path
+                  d="M12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22M4.9 4.9l2.5 2.5M16.6 16.6l2.5 2.5M19.1 4.9l-2.5 2.5M7.4 16.6l-2.5 2.5"
+                  stroke="#C97B12"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                />
+              </svg>
+            </span>
+            <h2 id="features-heading" class="section-title">星石大版本 · 航海新篇章</h2>
+          </div>
+
+          <div class="carousel-controls">
+            <button
+              type="button"
+              class="carousel-arrow-btn"
+              :disabled="activeFeatureIndex <= 0"
+              aria-label="上一张版本特色"
+              @click="stepFeatureSlide(-1)"
+            >
+              <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M10 3.5 5.5 8 10 12.5" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              class="carousel-arrow-btn"
+              :disabled="activeFeatureIndex >= featureSlides.length - 1"
+              aria-label="下一张版本特色"
+              @click="stepFeatureSlide(1)"
+            >
+              <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M6 3.5 10.5 8 6 12.5" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <p class="sr-only" role="status" aria-live="polite">
+          当前展示第 {{ activeFeatureIndex + 1 }} 项，共 {{ featureSlides.length }} 项：{{ featureSlides[activeFeatureIndex]?.title }}
+        </p>
+
+        <div
+          ref="featureTrackRef"
+          class="feature-carousel-track"
+          tabindex="0"
+          aria-label="星石大版本核心特色列表，支持左右滑动浏览"
+          @scroll.passive="onFeatureTrackScroll"
+          @keydown.left.prevent="stepFeatureSlide(-1)"
+          @keydown.right.prevent="stepFeatureSlide(1)"
+        >
+          <article
+            v-for="(feat, idx) in featureSlides"
+            :key="feat.id"
+            class="feature-slide-card"
+            role="group"
+            aria-roledescription="slide"
+            :aria-label="`${idx + 1} / ${featureSlides.length}：${feat.title}`"
+          >
+            <img
+              :src="feat.image"
+              :alt="`${feat.title}：${feat.highlight}`"
+              class="feature-slide-img"
+              width="960"
+              height="540"
+              :loading="idx === 0 ? 'eager' : 'lazy'"
+              :fetchpriority="idx === 0 ? 'auto' : 'low'"
+              decoding="async"
+            />
+            <div class="feature-slide-scrim" aria-hidden="true"></div>
+            <div class="feature-slide-copy">
+              <span class="feature-tag">{{ feat.tag }}</span>
+              <h3 class="feature-title">{{ feat.title }}</h3>
+              <p class="feature-highlight">{{ feat.highlight }}</p>
+              <p class="feature-desc">{{ feat.desc }}</p>
+            </div>
+          </article>
+        </div>
+
+        <!-- 指示点（支持点击跳转，当前态用宽度 + 颜色双重标识） -->
+        <div class="carousel-dots" aria-label="选择版本特色卡片">
+          <button
+            v-for="(feat, idx) in featureSlides"
+            :key="feat.id"
+            type="button"
+            class="carousel-dot-hit"
+            :aria-label="`切换到第 ${idx + 1} 项：${feat.title}`"
+            :aria-current="activeFeatureIndex === idx ? 'true' : undefined"
+            @click="scrollToFeatureSlide(idx)"
+          >
+            <span class="carousel-dot-bar" :class="{ active: activeFeatureIndex === idx }"></span>
+          </button>
+        </div>
+      </section>
+
+      <!-- 区块 8：玩家服务中心 & 留言板（移动端默认折叠为精简入口条，点击平滑展开完整客服表单） -->
+      <section id="contact" class="card-surface service-section" aria-labelledby="contact-heading">
+        <button
+          type="button"
+          class="service-summary-bar"
+          :aria-expanded="contactExpanded"
+          aria-controls="contact-panel"
+          @click="contactExpanded = !contactExpanded"
+        >
+          <div class="service-summary-left">
+            <span class="service-headset-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 14v-2a8 8 0 1 1 16 0v2" />
+                <rect x="2" y="13" width="4" height="6" rx="1.5" />
+                <rect x="18" y="13" width="4" height="6" rx="1.5" />
+                <path d="M18 19a3 3 0 0 1-3 3h-3" />
+              </svg>
+            </span>
+            <div class="service-summary-text">
+              <h2 id="contact-heading" class="service-title">玩家服务中心</h2>
+              <p class="service-hint">如在游戏中遇到问题，欢迎随时联系我们！</p>
+            </div>
+          </div>
+          <span class="service-toggle-chevron" :class="{ rotated: contactExpanded }" aria-hidden="true">
+            <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M6 3.5 10.5 8 6 12.5" />
+            </svg>
+          </span>
+        </button>
+
+        <!-- 展开后的完整官方留言与客服面板 -->
+        <div v-show="contactExpanded" id="contact-panel" class="service-panel">
+          <div class="contact-grid">
+            <aside class="contact-aside">
+              <div class="aside-card aside-card-blue">
+                <h3 class="aside-title">官方直连保障</h3>
+                <ul class="aside-points">
+                  <li>留言直达官方运营后台，无需排队等待</li>
+                  <li><strong>隐私保护：</strong>您的联系方式仅官方客服回访可见，绝不对外公开</li>
+                  <li>支持安装包获取、账号找回、充值核查与代理合作咨询</li>
+                </ul>
+              </div>
+
+              <!-- 仅展示真实后台配置的 kefu_line，绝不编造虚假电话或邮箱 -->
+              <div v-if="contactInfo.kefu_line" class="aside-card aside-card-gold">
+                <h3 class="aside-title">在线客服快捷通道</h3>
+                <p class="aside-kefu-text">{{ contactInfo.kefu_line }}</p>
+                <div class="aside-kefu-actions">
+                  <a
+                    v-if="isHttpUrl(contactInfo.kefu_line)"
+                    :href="contactInfo.kefu_line"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="btn-solid-orange btn-sm"
+                  >
+                    直接打开客服
+                  </a>
+                  <button
+                    type="button"
+                    class="btn-outline-sea btn-sm"
+                    @click="copyKefuContact"
+                  >
+                    {{ kefuCopied ? '已复制 ✓' : '复制联系方式' }}
+                  </button>
+                </div>
+              </div>
+
+              <div class="aside-card">
+                <h3 class="aside-title">常见问题一键选择</h3>
+                <div class="quick-topic-list">
+                  <button
+                    type="button"
+                    class="quick-topic-btn"
+                    @click="prefillFeedbackTopic('download', '你好，我需要获取最新游戏安装包及安装指导。')"
+                  >
+                    获取最新安装包
+                  </button>
+                  <button
+                    type="button"
+                    class="quick-topic-btn"
+                    @click="prefillFeedbackTopic('payment', '你好，想咨询首充返利、月卡或终身卡福利详情。')"
+                  >
+                    咨询充值与福利
+                  </button>
+                  <button
+                    type="button"
+                    class="quick-topic-btn"
+                    @click="prefillFeedbackTopic('agent', '你好，我想咨询游戏推广代理合作政策。')"
+                  >
+                    代理合作咨询
+                  </button>
+                </div>
+              </div>
+            </aside>
+
+            <div class="contact-form-wrap">
+              <!-- 提交成功回执卡 -->
+              <div v-if="fbSuccessTicket" class="feedback-success-card" role="status" aria-live="polite">
+                <div class="success-badge-circle" aria-hidden="true">✓</div>
+                <h3 class="success-heading">留言已收到，我们将尽快联系您！</h3>
+                <p class="success-sub">
+                  您的反馈已加密直达官方运营团队，请留意您留下的联系方式好友申请或回访。
+                </p>
+                <div class="ticket-pill">
+                  <span class="ticket-label">回执单号</span>
+                  <code class="ticket-code">{{ fbSuccessTicket }}</code>
+                  <button type="button" class="channel-copy-btn" @click="copyTicketNo">
+                    {{ ticketCopied ? '已复制 ✓' : '复制' }}
+                  </button>
+                </div>
+                <button type="button" class="btn-solid-navy btn-md" @click="resetFeedbackForm">
+                  继续提交新留言
+                </button>
+              </div>
+
+              <!-- 玩家留言表单 -->
+              <form v-else class="reg-form" novalidate @submit.prevent="handleFeedbackSubmit">
+                <div class="form-row">
+                  <span id="fb-category-label" class="form-label">咨询分类</span>
+                  <div class="pill-radio-group" role="radiogroup" aria-labelledby="fb-category-label">
+                    <button
+                      v-for="cat in feedbackCategories"
+                      :key="cat.value"
+                      type="button"
+                      role="radio"
+                      :aria-checked="fbForm.category === cat.value"
+                      class="pill-choice"
+                      :class="{ active: fbForm.category === cat.value }"
+                      @click="fbForm.category = cat.value"
+                    >
+                      {{ cat.label }}
+                    </button>
+                  </div>
+                </div>
+
+                <div class="contact-split-row">
+                  <div class="form-row contact-type-col">
+                    <label for="fb-contact-type" class="form-label">联系方式</label>
+                    <div class="input-box">
+                      <select
+                        id="fb-contact-type"
+                        v-model="fbForm.contact_type"
+                        class="form-input form-select"
+                        :disabled="fbLoading"
+                      >
+                        <option v-for="ct in contactTypes" :key="ct.value" :value="ct.value">
+                          {{ ct.label }}
+                        </option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div class="form-row contact-val-col">
+                    <label for="fb-contact-val" class="form-label">联系号码</label>
+                    <div class="input-box">
+                      <input
+                        id="fb-contact-val"
+                        v-model="fbForm.contact_value"
+                        type="text"
+                        :inputmode="fbForm.contact_type === 'phone' || fbForm.contact_type === 'qq' ? 'tel' : 'text'"
+                        class="form-input"
+                        :placeholder="currentContactPlaceholder"
+                        maxlength="100"
+                        :disabled="fbLoading"
+                        required
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div class="form-row">
+                  <label for="fb-account-hint" class="form-label">
+                    游戏账号 / 角色名 <span class="opt-hint">（选填）</span>
+                  </label>
+                  <div class="input-box">
+                    <input
+                      id="fb-account-hint"
+                      v-model="fbForm.account_hint"
+                      type="text"
+                      class="form-input"
+                      placeholder="如已有账号可填写，方便客服更快核对信息"
+                      maxlength="100"
+                      :disabled="fbLoading"
+                    />
+                  </div>
+                </div>
+
+                <div class="form-row">
+                  <div class="label-split">
+                    <label for="fb-content" class="form-label">留言内容</label>
+                    <span class="char-counter">{{ fbForm.content.trim().length }} / 500</span>
+                  </div>
+                  <div class="textarea-box">
+                    <textarea
+                      id="fb-content"
+                      v-model="fbForm.content"
+                      class="form-textarea"
+                      rows="4"
+                      maxlength="500"
+                      placeholder="请简要描述您遇到的问题或需求（至少 5 个字）..."
+                      :disabled="fbLoading"
+                      required
+                    ></textarea>
+                  </div>
+                </div>
+
+                <div class="form-row">
+                  <label for="fb-captcha" class="form-label">图形验证码</label>
+                  <div class="captcha-inline">
+                    <div class="input-box captcha-field-box">
+                      <input
+                        id="fb-captcha"
+                        v-model="fbForm.captchaInput"
+                        type="text"
+                        class="form-input captcha-code-input"
+                        placeholder="请输入右侧4位验证码"
+                        maxlength="4"
+                        autocomplete="off"
+                        autocorrect="off"
+                        autocapitalize="none"
+                        spellcheck="false"
+                        :disabled="fbLoading || fbCaptcha.loading"
+                        required
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      class="captcha-img-btn"
+                      :title="fbCaptcha.error ? '点击重试' : '点击刷新验证码'"
+                      aria-label="刷新留言验证码"
+                      @click="fetchFbCaptcha"
+                    >
+                      <img
+                        v-if="fbCaptcha.image"
+                        :src="fbCaptcha.image"
+                        class="captcha-graphic"
+                        alt="留言图形验证码"
+                        draggable="false"
+                      />
+                      <span v-else class="captcha-fallback">
+                        {{ fbCaptcha.error ? '点击重试' : '加载中...' }}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                <div v-if="fbErrorMsg" class="alert-box alert-danger" role="alert">
+                  <span>{{ fbErrorMsg }}</span>
+                </div>
+
+                <button
+                  type="submit"
+                  class="btn-submit-orange"
+                  :disabled="fbLoading"
+                >
+                  <span v-if="!fbLoading">提交留言，等待官方回访</span>
+                  <span v-else>正在提交留言...</span>
+                </button>
+              </form>
+            </div>
           </div>
         </div>
       </section>
     </main>
 
-    <!-- 页脚 -->
+    <!-- 轻量化页脚 -->
     <footer class="site-footer">
       <div class="container footer-inner">
-        <p class="footer-copy">{{ gameInfo.game_name }} · 官方会员服务与推广中心</p>
+        <p class="footer-copy">{{ displayBrandName }} · 官方推广与会员服务中心</p>
         <div class="footer-links">
           <button type="button" class="footer-link-btn" @click="scrollToSection('top')">回到顶部</button>
           <NuxtLink to="/user/login" class="footer-link-btn">会员登录</NuxtLink>
           <NuxtLink to="/user/cdk-redeem" class="footer-link-btn">CDK兑换</NuxtLink>
-          <button type="button" class="footer-link-btn" @click="scrollToSection('contact')">联系我们</button>
+          <button type="button" class="footer-link-btn" @click="openContactCenter()">联系客服</button>
         </div>
       </div>
     </footer>
+
+    <!-- 移动端底部固定行动栏（PC 端自动隐藏，输入聚焦时自动退让不遮挡键盘） -->
+    <nav
+      class="mobile-bottom-bar"
+      :class="{ 'bar-hidden-on-input': isInputFocused }"
+      aria-label="移动端快捷操作栏"
+    >
+      <button type="button" class="mbar-item" @click="scrollToSection('top')">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
+          <path d="M12 3.2 3 10.6h2.4V20h5v-5.5h3.2V20h5v-9.4H21L12 3.2Z" />
+        </svg>
+        <span>首页</span>
+      </button>
+
+      <button type="button" class="mbar-download-btn" @click="openDownloadDialog">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14" />
+        </svg>
+        <span>下载游戏</span>
+      </button>
+
+      <button type="button" class="mbar-item" @click="openContactCenter()">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 14v-2a8 8 0 1 1 16 0v2" />
+          <rect x="2" y="13" width="4" height="6" rx="1.5" />
+          <rect x="18" y="13" width="4" height="6" rx="1.5" />
+          <path d="M18 19a3 3 0 0 1-3 3h-3" />
+        </svg>
+        <span>联系客服</span>
+      </button>
+    </nav>
 
     <!-- 原生 Dialog 1：客户端下载弹窗（直接读取后台 Games 表配置） -->
     <dialog
@@ -783,7 +1000,7 @@
     >
       <div class="dialog-panel">
         <div class="dialog-head">
-          <h3 id="download-dialog-title" class="dialog-title">下载 {{ gameInfo.game_name }} 客户端</h3>
+          <h3 id="download-dialog-title" class="dialog-title">下载 {{ displayBrandName }} 客户端</h3>
           <button type="button" class="dialog-close-btn" aria-label="关闭弹窗" @click="closeDialog(downloadDialogRef)">
             ✕
           </button>
@@ -796,7 +1013,7 @@
         <div class="download-options">
           <div class="download-row">
             <div class="download-row-meta">
-              <span class="dl-icon" aria-hidden="true">🤖</span>
+              <span class="dl-badge dl-badge-android" aria-hidden="true">APK</span>
               <div>
                 <p class="dl-title">Android 安卓版</p>
                 <p class="dl-sub">
@@ -810,14 +1027,14 @@
                 :href="gameInfo.android_download_url"
                 target="_blank"
                 rel="noopener noreferrer"
-                class="btn btn-primary btn-sm"
+                class="btn-solid-orange btn-sm"
               >
                 立即下载
               </a>
               <button
                 v-if="gameInfo.android_download_url"
                 type="button"
-                class="btn btn-soft btn-sm"
+                class="btn-outline-sea btn-sm"
                 @click="copyDownloadUrl(gameInfo.android_download_url, 'android')"
               >
                 {{ copiedDl === 'android' ? '已复制 ✓' : '复制' }}
@@ -825,7 +1042,7 @@
               <button
                 v-else
                 type="button"
-                class="btn btn-soft btn-sm"
+                class="btn-outline-sea btn-sm"
                 @click="goAskDownload('Android 安卓客户端')"
               >
                 留言获取
@@ -835,7 +1052,7 @@
 
           <div class="download-row">
             <div class="download-row-meta">
-              <span class="dl-icon" aria-hidden="true">🍎</span>
+              <span class="dl-badge dl-badge-ios" aria-hidden="true">iOS</span>
               <div>
                 <p class="dl-title">iOS 苹果版</p>
                 <p class="dl-sub">
@@ -849,14 +1066,14 @@
                 :href="gameInfo.ios_download_url"
                 target="_blank"
                 rel="noopener noreferrer"
-                class="btn btn-primary btn-sm"
+                class="btn-solid-orange btn-sm"
               >
                 立即下载
               </a>
               <button
                 v-if="gameInfo.ios_download_url"
                 type="button"
-                class="btn btn-soft btn-sm"
+                class="btn-outline-sea btn-sm"
                 @click="copyDownloadUrl(gameInfo.ios_download_url, 'ios')"
               >
                 {{ copiedDl === 'ios' ? '已复制 ✓' : '复制' }}
@@ -864,7 +1081,7 @@
               <button
                 v-else
                 type="button"
-                class="btn btn-soft btn-sm"
+                class="btn-outline-sea btn-sm"
                 @click="goAskDownload('iOS 苹果客户端')"
               >
                 留言获取
@@ -887,7 +1104,7 @@
       @click="handleDialogBackdropClick($event, regSuccessDialogRef)"
     >
       <div class="dialog-panel dialog-center">
-        <div class="success-icon-circle success-icon-lg" aria-hidden="true">✓</div>
+        <div class="success-badge-circle success-badge-lg" aria-hidden="true">✓</div>
         <h3 id="reg-success-title" class="dialog-title">账号注册成功！</h3>
         <p class="dialog-lead">
           恭喜您成功创建账号 <strong>{{ lastRegisteredUsername }}</strong>！<br />
@@ -896,21 +1113,21 @@
         <div class="dialog-cta-stack">
           <button
             type="button"
-            class="btn btn-primary btn-block btn-lg"
+            class="btn-submit-orange"
             @click="switchSuccessToDownload"
           >
-            ⬇️ 立即下载客户端
+            立即下载客户端
           </button>
           <button
             type="button"
-            class="btn btn-secondary btn-block btn-lg"
+            class="btn-solid-navy btn-block"
             @click="goToLoginAfterRegister"
           >
             前往会员中心登录
           </button>
           <button
             type="button"
-            class="btn btn-ghost btn-block btn-sm"
+            class="btn-ghost-plain"
             @click="closeDialog(regSuccessDialogRef)"
           >
             留在本页继续浏览
@@ -919,7 +1136,7 @@
       </div>
     </dialog>
 
-    <!-- 原生 Dialog 3：福利详情弹窗 -->
+    <!-- 原生 Dialog 3：会员福利与权益详情弹窗 -->
     <dialog
       ref="benefitsDialogRef"
       class="native-dialog"
@@ -950,43 +1167,63 @@
         <div class="dialog-cta-row">
           <button
             type="button"
-            class="btn btn-primary btn-md"
+            class="btn-solid-orange btn-md"
             @click="closeDialog(benefitsDialogRef); scrollToSection('register')"
           >
             先去注册账号
           </button>
-          <NuxtLink to="/user/login" class="btn btn-secondary btn-md" @click="closeDialog(benefitsDialogRef)">
+          <NuxtLink to="/user/login" class="btn-solid-navy btn-md" @click="closeDialog(benefitsDialogRef)">
             已有账号去登录
           </NuxtLink>
         </div>
       </div>
     </dialog>
 
-    <!-- 原生 Dialog 4：宣传图灯箱预览 -->
+    <!-- 原生 Dialog 4：官方公告与游戏说明弹窗（严格展示后端真实数据） -->
     <dialog
-      ref="lightboxDialogRef"
-      class="native-dialog lightbox-dialog"
-      aria-labelledby="lightbox-title"
-      @click="handleDialogBackdropClick($event, lightboxDialogRef)"
+      ref="noticeDialogRef"
+      class="native-dialog"
+      aria-labelledby="notice-dialog-title"
+      @click="handleDialogBackdropClick($event, noticeDialogRef)"
     >
-      <div class="lightbox-panel" v-if="currentLightboxBanner">
-        <button type="button" class="lightbox-close" aria-label="关闭大图" @click="closeDialog(lightboxDialogRef)">
-          ✕
-        </button>
-        <img
-          :src="currentLightboxBanner.image"
-          :alt="currentLightboxBanner.title || '宣传图预览'"
-          class="lightbox-img"
-        />
-        <div class="lightbox-footer">
-          <div>
-            <h3 id="lightbox-title" class="lightbox-title">{{ currentLightboxBanner.title || gameInfo.game_name }}</h3>
-            <p v-if="currentLightboxBanner.subtitle" class="lightbox-sub">{{ currentLightboxBanner.subtitle }}</p>
+      <div class="dialog-panel">
+        <div class="dialog-head">
+          <h3 id="notice-dialog-title" class="dialog-title">官方公告与说明</h3>
+          <button type="button" class="dialog-close-btn" aria-label="关闭弹窗" @click="closeDialog(noticeDialogRef)">
+            ✕
+          </button>
+        </div>
+        <div class="notice-modal-body">
+          <div class="notice-modal-section" :class="{ highlighted: activeNoticeTab === 0 }">
+            <h4 class="notice-modal-heading">最新官方公告</h4>
+            <p class="notice-modal-text">{{ landing.notice }}</p>
           </div>
-          <div v-if="landing.banners.length > 1" class="lightbox-nav">
-            <button type="button" class="btn btn-soft btn-sm" @click="stepLightbox(-1)">上一张</button>
-            <button type="button" class="btn btn-soft btn-sm" @click="stepLightbox(1)">下一张</button>
+          <div class="notice-modal-section" :class="{ highlighted: activeNoticeTab === 1 }">
+            <h4 class="notice-modal-heading">游戏简介</h4>
+            <p class="notice-modal-text">{{ landing.intro }}</p>
           </div>
+          <div class="notice-modal-section" :class="{ highlighted: activeNoticeTab === 2 }">
+            <h4 class="notice-modal-heading">平台核心福利</h4>
+            <ul class="notice-highlights-list">
+              <li v-for="(line, i) in landing.highlights" :key="i">{{ line }}</li>
+            </ul>
+          </div>
+        </div>
+        <div class="dialog-cta-row">
+          <button
+            type="button"
+            class="btn-solid-orange btn-md"
+            @click="closeDialog(noticeDialogRef); openDownloadDialog()"
+          >
+            下载游戏
+          </button>
+          <button
+            type="button"
+            class="btn-outline-sea btn-md"
+            @click="closeDialog(noticeDialogRef)"
+          >
+            我知道了
+          </button>
         </div>
       </div>
     </dialog>
@@ -994,7 +1231,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted } from 'vue';
+import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '~/store/auth';
 
@@ -1006,6 +1243,15 @@ interface BannerItem {
   image: string;
   title: string;
   subtitle: string;
+}
+
+interface FeatureSlide {
+  id: string;
+  tag: string;
+  title: string;
+  highlight: string;
+  desc: string;
+  image: string;
 }
 
 const route = useRoute();
@@ -1041,10 +1287,30 @@ const gameInfo = reactive({
   description: '',
 });
 
+const displayBrandName = computed(() => {
+  const raw = String(gameInfo.game_name || '').trim();
+  const isOp = !urlParams.game_code || urlParams.game_code.toLowerCase() === 'op';
+  if (isOp && (!raw || raw === '启航')) {
+    return '航海王启航1折BT版';
+  }
+  return raw || '航海王启航1折BT版';
+});
+
 const channelState = reactive({
   valid: false,
   is_active: false,
   message: '',
+});
+
+const channelInputDisplay = computed(() => {
+  if (configLoading.value) return '正在校验专属推广渠道...';
+  if (channelState.valid && urlParams.channel_code) {
+    return `专属推广渠道 · ${urlParams.channel_code}`;
+  }
+  if (urlParams.channel_code) {
+    return `渠道码 ${urlParams.channel_code}（未生效）`;
+  }
+  return '未携带推广渠道码';
 });
 
 const landing = reactive({
@@ -1060,12 +1326,12 @@ const landing = reactive({
       subtitle: '月卡每日领 648 平台币，终身卡永久畅享',
     },
   ] as BannerItem[],
-  subtitle: '集结伙伴，开启你的航海冒险',
+  subtitle: '低门槛养成 · 高福利冒险',
   tags: ['伙伴养成', '航海冒险', '专属邀请'],
   intro:
     '创建专属航海账号，与伙伴一起踏上伟大航路。注册后使用同一账号密码登录配套游戏客户端，即可同步享受会员中心直充、月卡每日领币与专属客服服务。',
   notice:
-    '请使用启航配套客户端登录。如遇下载安装、账号注册或充值福利问题，欢迎直接在下方「联系我们」留言，运营团队将第一时间主动联系您。',
+    '请使用配套客户端登录。如遇下载安装、账号注册或充值福利问题，欢迎直接在下方「玩家服务中心」留言，运营团队将第一时间主动联系您。',
   highlights: [
     '月卡权益：每日可领 648 平台币，30 天超值续航',
     '终身卡权益：每日可领 500 平台币，永久有效',
@@ -1085,47 +1351,164 @@ const contactInfo = reactive({
   kefu_line: '',
 });
 
-const deviceBadgeText = computed(() => {
-  const d = String(gameInfo.supported_devices || 'All').toLowerCase();
-  if (d === 'android') return 'Android';
-  if (d === 'ios') return 'iOS';
-  return 'Android / iOS';
+// ---- 公告精简列表（严格基于真实后端字段，绝不编造虚假日期或活动） ----
+const realNoticeEntries = computed(() => {
+  const shortNotice = landing.notice.length > 34 ? `${landing.notice.slice(0, 34)}…` : landing.notice;
+  const shortIntro = landing.intro.length > 34 ? `${landing.intro.slice(0, 34)}…` : landing.intro;
+  const firstHighlight =
+    landing.highlights[0] ||
+    `充值比例 1元 = ${benefits.ptb_exchange_rate} 平台币，会员福利自动同步`;
+  return [
+    { key: 'notice', title: `官方公告：${shortNotice}` },
+    { key: 'intro', title: `游戏指引：${shortIntro}` },
+    { key: 'perks', title: firstHighlight },
+  ];
 });
 
-// ---- 宣传图轮播 & 灯箱 ----
-const heroTrackRef = ref<HTMLElement | null>(null);
-const activeBannerIndex = ref(0);
-const lightboxIndex = ref(0);
+// ---- 星石大版本 · 6 张版本特色横向轮播 ----
+const featureSlides: FeatureSlide[] = [
+  {
+    id: 'partners',
+    tag: '巅峰阵容',
+    title: '顶级伙伴集结',
+    highlight: '五档路飞 · 四皇红发 · 五老星萨坦圣',
+    desc: '巅峰阵容集结，开启全新战力时代',
+    image: '/images/landing/feat-1.webp',
+  },
+  {
+    id: 'content',
+    tag: '内容大扩容',
+    title: '海量内容升级',
+    highlight: '26位新增伙伴 · 92项新增功能入口',
+    desc: '全新玩法全面拓展，更多养成体验',
+    image: '/images/landing/feat-2.webp',
+  },
+  {
+    id: 'starstone',
+    tag: '核心系统',
+    title: '全新养成系统',
+    highlight: '魂玉 · 星石双核驱动',
+    desc: '解锁核心养成体系，突破战力极限',
+    image: '/images/landing/feat-3.webp',
+  },
+  {
+    id: 'naval-war',
+    tag: '热血对抗',
+    title: '跨服海战',
+    highlight: '跨服竞技 · 舰队争锋',
+    desc: '跨服海域实时对抗，争夺海上霸主',
+    image: '/images/landing/feat-4.webp',
+  },
+  {
+    id: 'value-shop',
+    tag: '一折特惠',
+    title: '超值消费体验',
+    highlight: 'UR/SSS直购 · 折扣商城',
+    desc: '稀有伙伴直购，超值礼包随心挑选',
+    image: '/images/landing/feat-5.webp',
+  },
+  {
+    id: 'idle-growth',
+    tag: '减负护肝',
+    title: '轻松挂机养成',
+    highlight: '挂机收益 · 一键扫荡',
+    desc: '告别繁琐日常，轻松积累核心资源',
+    image: '/images/landing/feat-6.webp',
+  },
+];
 
-const currentLightboxBanner = computed(() => landing.banners[lightboxIndex.value] || landing.banners[0]);
+const featureTrackRef = ref<HTMLElement | null>(null);
+const activeFeatureIndex = ref(0);
+let featureScrollRaf = 0;
+let featureScrollTimer: ReturnType<typeof setTimeout> | null = null;
 
-function handleHeroScroll() {
-  const el = heroTrackRef.value;
-  if (!el || el.clientWidth <= 0) return;
-  const idx = Math.round(el.scrollLeft / (el.clientWidth * 0.88));
-  activeBannerIndex.value = Math.max(0, Math.min(landing.banners.length - 1, idx));
+function syncFeatureActiveIndex() {
+  const track = featureTrackRef.value;
+  if (!track) return;
+  const cards = Array.from(track.querySelectorAll<HTMLElement>('.feature-slide-card'));
+  if (!cards.length) return;
+
+  const currentLeft = track.scrollLeft;
+  let closestIdx = 0;
+  let minDiff = Number.POSITIVE_INFINITY;
+  cards.forEach((card, idx) => {
+    const diff = Math.abs(card.offsetLeft - currentLeft);
+    if (diff < minDiff) {
+      minDiff = diff;
+      closestIdx = idx;
+    }
+  });
+  activeFeatureIndex.value = closestIdx;
 }
 
-function scrollToBanner(idx: number) {
-  const el = heroTrackRef.value;
+function onFeatureTrackScroll() {
+  if (featureScrollRaf) cancelAnimationFrame(featureScrollRaf);
+  featureScrollRaf = requestAnimationFrame(() => {
+    syncFeatureActiveIndex();
+  });
+  if (featureScrollTimer) clearTimeout(featureScrollTimer);
+  featureScrollTimer = setTimeout(syncFeatureActiveIndex, 130);
+}
+
+function scrollToFeatureSlide(idx: number) {
+  const track = featureTrackRef.value;
+  if (!track) return;
+  const clamped = Math.max(0, Math.min(featureSlides.length - 1, idx));
+  activeFeatureIndex.value = clamped;
+  const cards = track.querySelectorAll<HTMLElement>('.feature-slide-card');
+  const target = cards[clamped];
+  if (target) {
+    const prefersReduced =
+      process.client && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    track.scrollTo({
+      left: target.offsetLeft,
+      behavior: prefersReduced ? 'auto' : 'smooth',
+    });
+  }
+}
+
+function stepFeatureSlide(delta: number) {
+  scrollToFeatureSlide(activeFeatureIndex.value + delta);
+}
+
+// ---- 移动端输入聚焦时退让底部栏 ----
+const isInputFocused = ref(false);
+let blurTimer: ReturnType<typeof setTimeout> | null = null;
+
+function handleFormFocusIn(e: FocusEvent) {
+  const el = e.target as HTMLElement | null;
   if (!el) return;
-  activeBannerIndex.value = idx;
-  const cards = el.querySelectorAll<HTMLElement>('.hero-card');
-  cards[idx]?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'start' });
+  const tag = el.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+    if (blurTimer) clearTimeout(blurTimer);
+    isInputFocused.value = true;
+  }
 }
 
-function handleBannerError(e: Event, idx: number) {
-  const img = e.target as HTMLImageElement | null;
-  if (!img || img.dataset.fallbackApplied === '1') return;
-  img.dataset.fallbackApplied = '1';
-  img.src = idx % 2 === 0 ? '/images/hero-banner-1.jpg' : '/images/hero-banner-2.jpg';
+function handleFormFocusOut() {
+  if (blurTimer) clearTimeout(blurTimer);
+  blurTimer = setTimeout(() => {
+    if (!process.client) return;
+    const active = document.activeElement?.tagName;
+    isInputFocused.value = active === 'INPUT' || active === 'TEXTAREA' || active === 'SELECT';
+  }, 120);
+}
+
+// ---- 玩家服务中心展开/收起（移动端默认精简收起，PC 端默认展开） ----
+const contactExpanded = ref(false);
+
+function openContactCenter() {
+  contactExpanded.value = true;
+  if (!process.client) return;
+  setTimeout(() => scrollToSection('contact'), 50);
 }
 
 // ---- 原生 Dialog 管理 ----
 const downloadDialogRef = ref<HTMLDialogElement | null>(null);
 const regSuccessDialogRef = ref<HTMLDialogElement | null>(null);
 const benefitsDialogRef = ref<HTMLDialogElement | null>(null);
-const lightboxDialogRef = ref<HTMLDialogElement | null>(null);
+const noticeDialogRef = ref<HTMLDialogElement | null>(null);
+const activeNoticeTab = ref(0);
 
 function openDialog(el: HTMLDialogElement | null) {
   if (el && !el.open) el.showModal();
@@ -1147,15 +1530,9 @@ function openBenefitsDialog() {
   openDialog(benefitsDialogRef.value);
 }
 
-function openLightbox(idx: number) {
-  lightboxIndex.value = idx;
-  openDialog(lightboxDialogRef.value);
-}
-
-function stepLightbox(delta: number) {
-  const len = landing.banners.length;
-  if (len <= 1) return;
-  lightboxIndex.value = (lightboxIndex.value + delta + len) % len;
+function openNoticeDialog(tabIdx = 0) {
+  activeNoticeTab.value = tabIdx;
+  openDialog(noticeDialogRef.value);
 }
 
 // ---- 平滑滚动与导航 ----
@@ -1163,7 +1540,8 @@ function scrollToSection(id: string) {
   if (!process.client) return;
   const target = document.getElementById(id);
   if (target) {
-    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    target.scrollIntoView({ behavior: prefersReduced ? 'auto' : 'smooth', block: 'start' });
   }
 }
 
@@ -1233,6 +1611,11 @@ function isHttpUrl(val: string): boolean {
 }
 
 // ---- 注册表单与独立图形验证码 ----
+const regUsernameRef = ref<HTMLInputElement | null>(null);
+const regPasswordRef = ref<HTMLInputElement | null>(null);
+const regConfirmRef = ref<HTMLInputElement | null>(null);
+const regCaptchaRef = ref<HTMLInputElement | null>(null);
+
 const regForm = reactive({
   username: '',
   password: '',
@@ -1240,9 +1623,15 @@ const regForm = reactive({
   captchaInput: '',
 });
 const showRegPwd = ref(false);
+const showRegConfirmPwd = ref(false);
 const regLoading = ref(false);
 const regErrorMsg = ref('');
+const regFieldError = ref('');
 const lastRegisteredUsername = ref('');
+
+const isConfirmMismatch = computed(() =>
+  Boolean(regForm.confirmPassword && regForm.password !== regForm.confirmPassword)
+);
 
 const regCaptcha = reactive({
   token: '',
@@ -1281,37 +1670,36 @@ async function fetchRegCaptcha() {
   }
 }
 
-const isRegFormValid = computed(() => {
-  return (
-    channelState.valid &&
-    regForm.username.trim().length >= 3 &&
-    regForm.password.length >= 6 &&
-    regForm.password === regForm.confirmPassword &&
-    regForm.captchaInput.trim().length === 4 &&
-    Boolean(regCaptcha.token)
-  );
-});
-
 async function handleRegister() {
   regErrorMsg.value = '';
+  regFieldError.value = '';
+
   if (!channelState.valid || !urlParams.channel_code) {
     regErrorMsg.value = channelState.message || '缺少有效的代理推广码，无法注册';
     return;
   }
   if (regForm.username.trim().length < 3) {
+    regFieldError.value = 'username';
     regErrorMsg.value = '用户名至少需要 3 个字符';
+    regUsernameRef.value?.focus();
     return;
   }
   if (regForm.password.length < 6) {
+    regFieldError.value = 'password';
     regErrorMsg.value = '登录密码至少需要 6 位';
+    regPasswordRef.value?.focus();
     return;
   }
   if (regForm.password !== regForm.confirmPassword) {
+    regFieldError.value = 'confirm';
     regErrorMsg.value = '两次输入的密码不一致';
+    regConfirmRef.value?.focus();
     return;
   }
-  if (regForm.captchaInput.trim().length !== 4) {
+  if (regForm.captchaInput.trim().length !== 4 || !regCaptcha.token) {
+    regFieldError.value = 'captcha';
     regErrorMsg.value = '请输入 4 位图形验证码';
+    regCaptchaRef.value?.focus();
     return;
   }
 
@@ -1349,6 +1737,7 @@ async function handleRegister() {
       fetchRegCaptcha();
       const rawMsg = String(result.message || result.statusMessage || '');
       if (rawMsg.includes('Duplicate')) {
+        regFieldError.value = 'username';
         if (rawMsg.includes('username')) {
           regErrorMsg.value = '该用户名已被占用，请更换其他用户名';
         } else {
@@ -1438,30 +1827,21 @@ async function fetchFbCaptcha() {
   }
 }
 
-const isFbFormValid = computed(() => {
-  return (
-    fbForm.contact_value.trim().length >= 3 &&
-    fbForm.content.trim().length >= 5 &&
-    fbForm.captchaInput.trim().length === 4 &&
-    Boolean(fbCaptcha.token)
-  );
-});
-
 function prefillFeedbackTopic(category: string, templateText: string) {
   fbSuccessTicket.value = '';
   fbForm.category = category;
   if (!fbForm.content.trim()) {
     fbForm.content = templateText;
   }
-  scrollToSection('contact');
+  openContactCenter();
 }
 
 function goAskDownload(platformName: string) {
   closeDialog(downloadDialogRef.value);
   fbSuccessTicket.value = '';
   fbForm.category = 'download';
-  fbForm.content = `你好，我需要获取「${gameInfo.game_name}」最新的 ${platformName} 下载链接与安装指引。`;
-  scrollToSection('contact');
+  fbForm.content = `你好，我需要获取「${displayBrandName.value}」最新的 ${platformName} 下载链接与安装指引。`;
+  openContactCenter();
 }
 
 function resetFeedbackForm() {
@@ -1482,7 +1862,7 @@ async function handleFeedbackSubmit() {
     fbErrorMsg.value = '请填写至少 5 个字的留言内容，方便客服快速了解需求';
     return;
   }
-  if (fbForm.captchaInput.trim().length !== 4) {
+  if (fbForm.captchaInput.trim().length !== 4 || !fbCaptcha.token) {
     fbErrorMsg.value = '请输入 4 位图形验证码';
     return;
   }
@@ -1569,7 +1949,6 @@ async function loadLandingConfig() {
   } catch (err) {
     console.error('加载落地页配置失败:', err);
     if (urlParams.channel_code) {
-      // 回退为旧 check-channel 校验，避免配置接口偶发波动阻塞注册
       try {
         const res = await fetch(`/api/user/check-channel?channel_code=${encodeURIComponent(urlParams.channel_code)}`);
         const check = await res.json();
@@ -1618,7 +1997,15 @@ onMounted(async () => {
     }
   });
 
-  // 并行加载：恢复已有登录态、获取落地页配置、拉取两个独立验证码
+  // PC 端默认展开玩家服务中心，移动端默认折叠保持首屏与主链路紧凑
+  if (process.client && window.innerWidth >= 960) {
+    contactExpanded.value = true;
+  }
+
+  if (featureTrackRef.value) {
+    featureTrackRef.value.addEventListener('scrollend', syncFeatureActiveIndex, { passive: true });
+  }
+
   await Promise.all([
     restoreExistingUserSession(),
     loadLandingConfig(),
@@ -1626,109 +2013,140 @@ onMounted(async () => {
     fetchFbCaptcha(),
   ]);
 
-  // 支持 URL hash 直达（如 /user/register#contact）
   if (process.client && route.hash) {
     const id = route.hash.replace(/^#/, '');
-    if (id) {
+    if (id === 'contact') {
+      openContactCenter();
+    } else if (id) {
       setTimeout(() => scrollToSection(id), 120);
     }
   }
 });
 
+onBeforeUnmount(() => {
+  if (featureTrackRef.value) {
+    featureTrackRef.value.removeEventListener('scrollend', syncFeatureActiveIndex);
+  }
+  if (featureScrollRaf) cancelAnimationFrame(featureScrollRaf);
+  if (featureScrollTimer) clearTimeout(featureScrollTimer);
+  if (blurTimer) clearTimeout(blurTimer);
+});
+
 useHead(() => ({
-  title: `${gameInfo.game_name} - 官方推广与会员中心`,
+  title: `${displayBrandName.value} - 官方推广与会员中心`,
+  bodyAttrs: {
+    class: 'op-nautical-landing',
+  },
 }));
 </script>
 
 <style scoped>
-/* ============ 基础容器与视觉变量 ============ */
+/* ============================================================
+   航海王启航1折BT版 · 手机端优先清爽航海冒险主题
+   ============================================================ */
+:global(body.op-nautical-landing),
+:global(body.op-nautical-landing #__nuxt),
+:global(body.op-nautical-landing .auth-layout) {
+  background: #f0f7fc !important;
+  color: #123d63;
+  scroll-padding-top: 64px;
+  scroll-padding-bottom: 92px;
+}
+
 .landing-page {
+  --sea-navy: #123d63;
+  --sea-navy-deep: #0e3256;
+  --sea-azure: #168ac7;
+  --sea-bg: #f0f7fc;
+  --sea-surface: #ffffff;
+  --sea-border: #dcebf7;
+  --sea-muted: #5a7894;
+  --orange-start: #ffa53b;
+  --orange-end: #f47418;
+  --gold-accent: #f1c66a;
+
   min-height: 100dvh;
-  background:
-    radial-gradient(circle at 12% 0%, rgba(168, 50, 6, 0.08), transparent 36%),
-    radial-gradient(circle at 92% 14%, rgba(127, 230, 219, 0.16), transparent 34%),
-    var(--surface);
-  color: var(--on-surface);
-  font-family: var(--font-family);
+  width: 100%;
+  overflow-x: clip;
+  background: linear-gradient(180deg, #e7f3fc 0%, #f0f7fc 300px, #ecf5fc 100%);
+  color: var(--sea-navy);
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .container {
   width: 100%;
   max-width: 1120px;
   margin-inline: auto;
-  padding-inline: 18px;
+  padding-inline: 14px;
   box-sizing: border-box;
 }
 
-.main-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-  padding-top: 18px;
-  padding-bottom: 48px;
+.card-surface {
+  background: var(--sea-surface);
+  border-radius: 14px;
+  border: 1px solid rgba(22, 138, 199, 0.11);
+  box-shadow: 0 6px 20px rgba(18, 61, 99, 0.065);
 }
 
-/* ============ 顶部导航栏 ============ */
+/* ============ 1. 顶部导航栏 ============ */
 .site-header {
   position: sticky;
   top: 0;
   z-index: 40;
-  background: rgba(255, 244, 243, 0.84);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  box-shadow: 0 1px 0 rgba(78, 33, 32, 0.08);
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid rgba(18, 61, 99, 0.08);
 }
 
 .header-inner {
-  min-height: 62px;
+  height: 52px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
 }
 
 .brand-link {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  text-decoration: none;
-  color: inherit;
-  min-inline-size: 0;
-}
-
-.brand-icon {
-  width: 38px;
-  height: 38px;
-  border-radius: 10px;
-  object-fit: contain;
-  padding: 2px;
-  background: var(--surface-container-low);
-  flex-shrink: 0;
-  box-shadow: 0 4px 12px rgba(168, 50, 6, 0.14);
-}
-
-.brand-text {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 8px;
-  min-inline-size: 0;
+  text-decoration: none;
+  color: var(--sea-navy);
+  min-width: 0;
+}
+
+.brand-helm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
 .brand-title {
   font-size: 17px;
   font-weight: 800;
-  color: var(--on-surface);
   letter-spacing: -0.01em;
+  color: var(--sea-navy-deep);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.brand-badge {
-  font-size: 11px;
-  font-weight: 700;
-  padding: 3px 8px;
-  border-radius: 999px;
-  background: var(--primary-container);
-  color: var(--primary);
-  white-space: nowrap;
+.desktop-nav {
+  display: none;
 }
 
 .header-actions {
@@ -1738,773 +2156,498 @@ useHead(() => ({
   flex-shrink: 0;
 }
 
+.btn-nav-orange {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 13px;
+  border-radius: 8px;
+  background: linear-gradient(180deg, var(--orange-start) 0%, var(--orange-end) 100%);
+  color: #ffffff;
+  font-size: 13.5px;
+  font-weight: 700;
+  text-decoration: none;
+  box-shadow: 0 3px 10px rgba(244, 116, 24, 0.28);
+  transition: transform 0.16s ease, filter 0.16s ease;
+}
+
+.btn-nav-orange:hover {
+  filter: brightness(1.04);
+  transform: translateY(-1px);
+}
+
+.btn-nav-orange:focus-visible {
+  outline: 2px solid var(--sea-azure);
+  outline-offset: 2px;
+}
+
 .logged-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
+  gap: 5px;
+  padding: 5px 10px;
   border-radius: 999px;
-  background: var(--surface-container-lowest);
-  box-shadow: inset 0 0 0 1px rgba(168, 50, 6, 0.14);
-  font-size: 12.5px;
-  color: var(--on-surface);
-  max-width: 240px;
+  background: #edf6fd;
+  border: 1px solid #cce3f5;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sea-navy);
+  max-width: 150px;
 }
 
 .logged-dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
-  background: #16a34a;
+  background: #18a957;
   flex-shrink: 0;
 }
 
 .logged-name {
-  font-weight: 700;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.logged-sep {
-  opacity: 0.4;
-}
-
 .logged-coins {
+  color: #e66a12;
   font-weight: 700;
-  color: var(--primary);
   white-space: nowrap;
 }
 
-/* ============ 通用按钮与卡片 ============ */
-.surface-card {
-  background: var(--surface-container-lowest);
-  border-radius: 24px;
-  padding: 24px;
-  box-shadow: 0 18px 42px -12px rgba(78, 33, 32, 0.09);
-  min-inline-size: 0;
+.hide-xs {
+  display: none;
 }
 
-.btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  border: none;
-  border-radius: 999px;
-  font-family: var(--font-family);
-  font-weight: 700;
-  cursor: pointer;
-  text-decoration: none;
-  white-space: nowrap;
-  transition: transform 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease, opacity 0.18s ease;
-}
-
-.btn:focus-visible,
-.quick-item:focus-visible,
-.pill-choice:focus-visible,
-.hero-card-trigger:focus-visible,
-.copy-chip:focus-visible,
-.captcha-box:focus-visible {
-  outline: 3px solid var(--secondary-dim);
-  outline-offset: 2px;
-}
-
-.btn-sm {
-  padding: 7px 14px;
-  font-size: 13px;
-}
-
-.btn-md {
-  padding: 10px 18px;
-  font-size: 14px;
-}
-
-.btn-lg {
-  padding: 13px 22px;
-  font-size: 15px;
-}
-
-.btn-block {
+/* ============ 2. Hero 主视觉（移动端紧凑，PC 居中宽幅） ============ */
+.hero-band {
   width: 100%;
 }
 
-.btn-primary {
-  background: linear-gradient(135deg, #c4400c, var(--primary));
-  color: var(--on-primary);
-  box-shadow: 0 8px 22px -4px rgba(168, 50, 6, 0.36);
-}
-
-.btn-primary:hover:not(:disabled) {
-  transform: translateY(-1px);
-  box-shadow: 0 12px 26px -4px rgba(168, 50, 6, 0.45);
-}
-
-.btn-primary:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-  box-shadow: none;
-}
-
-.btn-secondary {
-  background: linear-gradient(135deg, var(--secondary-fixed), var(--secondary));
-  color: var(--on-secondary);
-  box-shadow: 0 6px 18px -4px rgba(93, 212, 200, 0.4);
-}
-
-.btn-secondary:hover:not(:disabled) {
-  transform: translateY(-1px);
-}
-
-.btn-soft {
-  background: var(--surface-container);
-  color: var(--on-surface);
-}
-
-.btn-soft:hover:not(:disabled) {
-  background: var(--surface-container-high);
-}
-
-.btn-ghost {
-  background: transparent;
-  color: var(--on-surface);
-  box-shadow: inset 0 0 0 1.5px rgba(78, 33, 32, 0.16);
-}
-
-.btn-ghost:hover {
-  background: var(--surface-container-low);
-}
-
-/* ============ 区块 1：头部双宣传图 ============ */
-.hero-section {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.hero-rail {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-}
-
-.hero-card {
+.hero-frame {
   position: relative;
-  border-radius: 22px;
+  width: 100%;
+  aspect-ratio: 16 / 9.2;
+  min-height: 210px;
+  max-height: 265px;
   overflow: hidden;
-  background: #2b1817;
-  box-shadow: 0 20px 44px -14px rgba(78, 33, 32, 0.28);
-  aspect-ratio: 16 / 9;
-  min-inline-size: 0;
+  background: linear-gradient(135deg, #10609f 0%, #3ca4dc 100%);
 }
 
-.hero-card-trigger {
-  position: relative;
-  display: block;
-  width: 100%;
-  height: 100%;
-  padding: 0;
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  text-align: left;
-  color: #ffffff;
-}
-
-.hero-img {
+.hero-bg-img {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
+  object-position: 62% 24%;
   display: block;
-  transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.hero-card-trigger:hover .hero-img {
-  transform: scale(1.035);
 }
 
 .hero-scrim {
   position: absolute;
   inset: 0;
   background: linear-gradient(
-    to top,
-    rgba(28, 12, 10, 0.84) 0%,
-    rgba(28, 12, 10, 0.24) 44%,
-    rgba(28, 12, 10, 0.04) 100%
+    96deg,
+    rgba(9, 44, 84, 0.74) 0%,
+    rgba(13, 66, 118, 0.44) 48%,
+    rgba(13, 66, 118, 0.06) 72%,
+    rgba(13, 66, 118, 0) 100%
   );
   pointer-events: none;
 }
 
-.hero-caption {
+.hero-wave-fade {
   position: absolute;
-  left: 18px;
-  right: 18px;
-  bottom: 16px;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 28px;
+  background: linear-gradient(180deg, rgba(231, 243, 252, 0) 0%, rgba(231, 243, 252, 0.94) 85%, #e7f3fc 100%);
   pointer-events: none;
 }
 
-.hero-kicker {
-  display: inline-block;
-  font-size: 11px;
-  font-weight: 700;
-  padding: 2px 9px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.18);
-  backdrop-filter: blur(8px);
-  color: #fff6f4;
-  margin-bottom: 6px;
+.hero-copy-layer {
+  position: relative;
+  z-index: 2;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  padding: 12px 16px 22px;
+  box-sizing: border-box;
 }
 
-.hero-title {
-  margin: 0 0 3px;
-  font-size: clamp(16px, 2vw, 22px);
-  font-weight: 800;
-  line-height: 1.25;
-  color: #ffffff;
-  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.45);
-}
-
-.hero-subtitle {
-  margin: 0;
-  font-size: 12.5px;
-  color: rgba(255, 245, 242, 0.9);
-  line-height: 1.4;
-}
-
-.hero-zoom-badge {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  font-size: 11px;
-  font-weight: 600;
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: rgba(20, 10, 8, 0.52);
-  color: #ffffff;
-  opacity: 0;
-  transition: opacity 0.2s ease;
-  pointer-events: none;
-}
-
-.hero-card-trigger:hover .hero-zoom-badge {
-  opacity: 1;
-}
-
-.hero-dots {
-  display: none;
-  justify-content: center;
-  gap: 8px;
-}
-
-.hero-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 999px;
-  border: none;
-  padding: 0;
-  background: rgba(168, 50, 6, 0.24);
-  cursor: pointer;
-  transition: width 0.2s ease, background-color 0.2s ease;
-}
-
-.hero-dot.active {
-  width: 24px;
-  background: var(--primary);
-}
-
-/* ============ 区块 2：App 信息头卡 + 渠道条 + 6 宫格 ============ */
-.app-hero-card {
+.hero-copy {
+  max-width: 60%;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  align-items: flex-start;
+  gap: 7px;
 }
 
-.app-header-row {
-  display: flex;
+.hero-version-pill {
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 18px;
-  flex-wrap: wrap;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(11, 46, 84, 0.72);
+  border: 1px solid rgba(241, 198, 106, 0.8);
+  color: #fff3cf;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  box-shadow: 0 2px 8px rgba(7, 29, 58, 0.25);
 }
 
-.app-identity {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  min-inline-size: 0;
-  flex: 1 1 320px;
+.pill-star {
+  color: var(--gold-accent);
+  font-size: 10px;
 }
 
-.app-icon {
-  width: 76px;
-  height: 76px;
-  border-radius: 18px;
-  object-fit: contain;
-  padding: 5px;
-  box-sizing: border-box;
-  flex-shrink: 0;
-  background: linear-gradient(145deg, #ffffff, var(--surface-container-low));
-  box-shadow: 0 10px 24px rgba(168, 50, 6, 0.16);
-}
-
-.app-meta {
-  min-inline-size: 0;
-}
-
-.app-title-line {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.app-name {
+.hero-headline {
   margin: 0;
-  font-size: 26px;
-  font-weight: 800;
-  letter-spacing: -0.02em;
-  color: var(--on-surface);
-  line-height: 1.2;
+  font-size: clamp(21px, 5.9vw, 38px);
+  line-height: 1.18;
+  font-weight: 900;
+  color: #ffffff;
+  letter-spacing: -0.01em;
+  text-shadow:
+    0 2px 0 rgba(12, 46, 86, 0.65),
+    0 4px 14px rgba(8, 34, 68, 0.45);
 }
 
-.device-pill {
+.hero-tagline {
+  margin: 0;
+  font-size: clamp(12px, 3.2vw, 16px);
+  font-weight: 600;
+  color: #eaf6ff;
+  text-shadow: 0 1px 6px rgba(9, 36, 70, 0.55);
+}
+
+/* ============ 主内容垂直节奏 ============ */
+.main-flow {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-top: 8px;
+  padding-bottom: 24px;
+}
+
+/* ============ 3. 双按钮行动区 + 渠道条 ============ */
+.cta-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cta-twin-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 11px;
+}
+
+.cta-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 49px;
+  padding: 0 14px;
+  border-radius: 13px;
+  border: none;
+  font-size: 16px;
+  font-weight: 800;
+  color: #ffffff;
+  text-decoration: none;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 0.16s ease, filter 0.16s ease, box-shadow 0.16s ease;
+}
+
+.cta-btn:active {
+  transform: scale(0.985);
+}
+
+.cta-btn:focus-visible {
+  outline: 2.5px solid var(--sea-azure);
+  outline-offset: 2px;
+}
+
+.cta-btn-orange {
+  background: linear-gradient(180deg, #ffa940 0%, #f57a1a 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    0 6px 16px rgba(245, 122, 26, 0.34);
+}
+
+.cta-btn-orange:hover {
+  filter: brightness(1.04);
+}
+
+.cta-btn-navy {
+  background: linear-gradient(180deg, #1f5a90 0%, #0d335c 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    0 6px 16px rgba(15, 51, 92, 0.28);
+}
+
+.cta-btn-navy:hover {
+  filter: brightness(1.07);
+}
+
+.channel-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 2px 4px;
+}
+
+.channel-divider {
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(22, 138, 199, 0.26), transparent);
+}
+
+.channel-center {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--sea-navy);
+}
+
+.channel-spark {
+  color: #e4a632;
+  font-size: 11px;
+}
+
+.channel-label-warn {
+  color: #b45309;
+  font-weight: 600;
+}
+
+.channel-code-tag {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #e1f1fc;
+  color: #0e588a;
   font-size: 11.5px;
   font-weight: 700;
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: var(--surface-container);
-  color: var(--on-surface-variant);
 }
 
-.app-subtitle {
-  margin: 4px 0 8px;
-  font-size: 14px;
-  color: var(--on-surface-variant);
-}
-
-.tag-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.tag-chip {
-  font-size: 12px;
-  font-weight: 600;
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: var(--surface-container-low);
-  color: var(--primary);
-}
-
-.app-cta-group {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.channel-strip {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding: 11px 16px;
-  border-radius: 14px;
-  background: var(--surface-container-low);
-  font-size: 13px;
-}
-
-.channel-strip.channel-ok {
-  background: linear-gradient(90deg, rgba(127, 230, 219, 0.26), rgba(255, 237, 235, 0.7));
-}
-
-.channel-strip.channel-warn {
-  background: rgba(186, 26, 26, 0.08);
-  color: var(--error);
-}
-
-.channel-strip-left {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  min-inline-size: 0;
-}
-
-.channel-badge {
-  font-size: 11px;
-  font-weight: 800;
-  padding: 2px 9px;
-  border-radius: 999px;
-  background: var(--primary);
-  color: #ffffff;
-  flex-shrink: 0;
-}
-
-.channel-warn .channel-badge {
-  background: var(--error);
-}
-
-.channel-text {
-  line-height: 1.45;
-}
-
-.copy-chip {
-  border: none;
-  background: var(--surface-container-lowest);
-  color: var(--primary);
-  font-size: 12px;
+.channel-copy-btn {
+  border: 1px solid #b8d8f0;
+  background: #ffffff;
+  color: #136094;
+  font-size: 11.5px;
   font-weight: 700;
-  padding: 5px 12px;
+  padding: 2px 8px;
   border-radius: 999px;
   cursor: pointer;
-  box-shadow: 0 2px 8px rgba(78, 33, 32, 0.08);
-  font-family: var(--font-family);
-  white-space: nowrap;
 }
 
-.copy-chip:hover {
-  background: var(--primary-container);
+.channel-copy-btn:hover {
+  background: #ebf6fe;
 }
 
-/* 6 宫格导航 */
+/* ============ 4. 6 项核心功能快捷入口（3×2 手机 / 6×1 PC） ============ */
+.quick-grid-card {
+  padding: 6px 4px;
+  overflow: hidden;
+}
+
 .quick-grid {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
-.quick-item {
+.quick-cell {
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  padding: 14px 8px;
-  border-radius: 18px;
-  border: none;
-  background: var(--surface-container-low);
-  color: var(--on-surface);
-  text-decoration: none;
-  cursor: pointer;
-  font-family: var(--font-family);
-  transition: transform 0.18s ease, background-color 0.18s ease, box-shadow 0.18s ease;
-}
-
-.quick-item:hover {
-  transform: translateY(-2px);
-  background: var(--surface-container);
-  box-shadow: 0 10px 20px -10px rgba(168, 50, 6, 0.22);
-}
-
-.quick-item-highlight {
-  background: linear-gradient(145deg, rgba(127, 230, 219, 0.28), var(--surface-container-low));
-}
-
-.quick-badge {
-  position: absolute;
-  top: 7px;
-  right: 7px;
-  font-size: 10px;
-  font-weight: 800;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--primary);
-  color: #ffffff;
-}
-
-.quick-icon {
-  width: 42px;
-  height: 42px;
-  border-radius: 14px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 20px;
-}
-
-.qi-orange { background: rgba(168, 50, 6, 0.14); }
-.qi-coral  { background: rgba(234, 88, 12, 0.14); }
-.qi-gold   { background: rgba(217, 119, 6, 0.15); }
-.qi-teal   { background: rgba(13, 148, 136, 0.14); }
-.qi-rose   { background: rgba(225, 29, 72, 0.12); }
-.qi-mint   { background: rgba(20, 184, 166, 0.22); }
-
-.quick-label {
-  font-size: 13.5px;
-  font-weight: 700;
-}
-
-.quick-desc {
-  font-size: 11px;
-  color: var(--on-surface-variant);
-}
-
-/* ============ 双栏网格 ============ */
-.two-col-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 20px;
-  align-items: start;
-}
-
-.left-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-  min-inline-size: 0;
-}
-
-.card-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.card-head-split {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 16px;
-}
-
-.card-icon {
-  width: 36px;
-  height: 36px;
-  border-radius: 12px;
-  background: var(--surface-container);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 18px;
-  flex-shrink: 0;
-}
-
-.card-title {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 800;
-  color: var(--on-surface);
-}
-
-.card-sub {
-  margin: 2px 0 0;
-  font-size: 12.5px;
-  color: var(--on-surface-variant);
-}
-
-.text-action-btn {
-  border: none;
+  gap: 6px;
+  min-height: 86px;
+  padding: 10px 6px;
   background: transparent;
-  color: var(--primary);
-  font-size: 13px;
-  font-weight: 700;
-  cursor: pointer;
+  border: none;
   text-decoration: none;
-  font-family: var(--font-family);
-  white-space: nowrap;
+  color: var(--sea-navy-deep);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color 0.16s ease, transform 0.16s ease;
 }
 
-.text-action-btn:hover {
-  text-decoration: underline;
+.quick-cell:hover {
+  background-color: #f4faff;
 }
 
-.info-card .card-head {
-  margin-bottom: 14px;
+.quick-cell:active {
+  transform: scale(0.97);
 }
 
-.info-card .card-head-split .card-head {
-  margin-bottom: 0;
+.quick-cell:focus-visible {
+  outline: 2px solid var(--sea-azure);
+  outline-offset: -3px;
+  border-radius: 10px;
 }
 
-.info-paragraph {
-  margin: 0;
-  font-size: 14px;
-  line-height: 1.75;
-  color: var(--on-surface-variant);
-  white-space: pre-line;
+/* 3×2 精致内部发丝分隔线 */
+.quick-cell:not(:nth-child(3n))::after {
+  content: '';
+  position: absolute;
+  top: 18%;
+  bottom: 18%;
+  right: 0;
+  width: 1px;
+  background: #edf4fa;
 }
 
-.notice-card {
-  background: linear-gradient(155deg, var(--surface-container-lowest), #fff0ed);
+.quick-cell:nth-child(-n + 3)::before {
+  content: '';
+  position: absolute;
+  left: 14%;
+  right: 14%;
+  bottom: 0;
+  height: 1px;
+  background: #edf4fa;
 }
 
-/* ============ 福利卡与 3 步指引 ============ */
-.benefit-cards-row {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  margin-bottom: 16px;
+.quick-prop-icon {
+  width: 46px;
+  height: 46px;
+  object-fit: contain;
+  display: block;
+  filter: drop-shadow(0 3px 5px rgba(18, 61, 99, 0.14));
+  transition: transform 0.18s ease;
 }
 
-.mini-benefit {
-  padding: 14px 16px;
-  border-radius: 16px;
-  background: linear-gradient(135deg, #fff1ee, #ffe0da);
+.quick-cell:hover .quick-prop-icon {
+  transform: translateY(-2px);
 }
 
-.mini-benefit-teal {
-  background: linear-gradient(135deg, #e8fbf8, #ccf4ee);
-}
-
-.mini-benefit-tag {
-  display: inline-block;
-  font-size: 11px;
-  font-weight: 800;
-  color: var(--primary);
-  margin-bottom: 4px;
-}
-
-.mini-benefit-teal .mini-benefit-tag {
-  color: var(--on-secondary);
-}
-
-.mini-benefit-val {
-  display: flex;
-  align-items: baseline;
-  gap: 4px;
-}
-
-.mini-benefit-val strong {
-  font-size: 24px;
-  font-weight: 800;
-  color: var(--on-surface);
-}
-
-.mini-benefit-val span {
-  font-size: 12px;
-  color: var(--on-surface-variant);
-}
-
-.mini-benefit-sub {
-  margin: 4px 0 0;
-  font-size: 11.5px;
-  color: var(--on-surface-variant);
-}
-
-.highlight-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.highlight-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
+.quick-title {
   font-size: 13.5px;
-  color: var(--on-surface);
-  line-height: 1.5;
+  font-weight: 700;
+  color: var(--sea-navy-deep);
+  line-height: 1.2;
 }
 
-.highlight-check {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: var(--secondary);
-  color: var(--on-secondary);
-  font-size: 11px;
-  font-weight: 800;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  margin-top: 2px;
-}
-
-.steps-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+/* ============ 5. 核心转化区容器 ============ */
+.core-conversion-layout {
   display: flex;
   flex-direction: column;
   gap: 14px;
 }
 
-.step-item {
+.side-conversion-stack {
   display: flex;
-  align-items: flex-start;
-  gap: 12px;
+  flex-direction: column;
+  gap: 14px;
 }
 
-.step-num {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: linear-gradient(135deg, #c4400c, var(--primary));
-  color: #ffffff;
-  font-size: 13px;
-  font-weight: 800;
+/* ============ 5A. 快速注册卡片 ============ */
+.register-card {
+  position: relative;
+  padding: 16px 15px 18px;
+  overflow: hidden;
+}
+
+.register-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+  min-height: 30px;
+}
+
+.section-heading-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  position: relative;
+  z-index: 2;
+}
+
+.section-icon-blue {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex-shrink: 0;
+  color: var(--sea-navy);
 }
 
-.step-body h3 {
-  margin: 0 0 2px;
-  font-size: 14.5px;
-  font-weight: 700;
-  color: var(--on-surface);
-}
-
-.step-body p {
+.section-title {
   margin: 0;
-  font-size: 13px;
-  color: var(--on-surface-variant);
-  line-height: 1.5;
+  font-size: 17.5px;
+  font-weight: 800;
+  color: var(--sea-navy-deep);
+  letter-spacing: -0.01em;
 }
 
-/* ============ 注册卡与已登录状态面板 ============ */
-.register-card {
-  scroll-margin-top: 76px;
+.section-title-sm {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--sea-navy-deep);
 }
 
+.register-coastal-decor {
+  position: absolute;
+  top: -12px;
+  right: -14px;
+  pointer-events: none;
+  opacity: 0.92;
+}
+
+/* 已登录保留面板 */
 .logged-panel {
-  padding: 16px;
-  border-radius: 18px;
-  background: linear-gradient(135deg, rgba(127, 230, 219, 0.25), var(--surface-container-low));
-  margin-bottom: 16px;
+  padding: 14px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #edf7fe 0%, #f7fbff 100%);
+  border: 1px solid #cce3f6;
+  margin-bottom: 14px;
 }
 
 .logged-panel-top {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 14px;
+  gap: 11px;
+  margin-bottom: 12px;
 }
 
 .logged-avatar {
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  background: linear-gradient(135deg, #c4400c, var(--primary));
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #168ac7, #0e3256);
   color: #ffffff;
-  font-size: 18px;
-  font-weight: 800;
   display: flex;
   align-items: center;
   justify-content: center;
+  font-size: 18px;
+  font-weight: 800;
   flex-shrink: 0;
 }
 
 .logged-panel-title {
   margin: 0 0 3px;
   font-size: 14.5px;
-  color: var(--on-surface);
+  color: var(--sea-navy-deep);
 }
 
 .logged-panel-sub {
   margin: 0;
   font-size: 12.5px;
-  color: var(--on-surface-variant);
+  color: var(--sea-muted);
 }
 
 .logged-panel-actions {
@@ -2513,321 +2656,832 @@ useHead(() => ({
   gap: 8px;
 }
 
-/* ============ 表单控件 ============ */
-.form-stack {
+/* 表单字段：移动端标准单列，标签在上、输入框 >= 16px 防 iOS 缩放 */
+.reg-form {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
-.form-field {
+.form-row {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  min-inline-size: 0;
+  gap: 5px;
 }
 
-.label-row {
+.form-label {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--sea-navy-deep);
+}
+
+.opt-hint {
+  font-weight: 500;
+  color: var(--sea-muted);
+  font-size: 12px;
+}
+
+.input-box {
   display: flex;
   align-items: center;
+  min-height: 46px;
+  background: #ffffff;
+  border: 1.5px solid #d4e4f2;
+  border-radius: 10px;
+  padding: 0 12px;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.input-box:focus-within {
+  border-color: var(--sea-azure);
+  box-shadow: 0 0 0 3px rgba(22, 138, 199, 0.14);
+}
+
+.input-box.has-error {
+  border-color: #d93829;
+  box-shadow: 0 0 0 3px rgba(217, 56, 41, 0.12);
+}
+
+.input-box-readonly {
+  background: #f1f6fb;
+  border-color: #ddeaf5;
   justify-content: space-between;
   gap: 8px;
 }
 
-.field-label {
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--on-surface);
-}
-
-.req {
-  color: var(--error);
-}
-
-.opt-tag {
-  font-weight: 500;
-  color: var(--on-surface-variant);
-}
-
-.char-counter {
-  font-size: 12px;
-  color: var(--on-surface-variant);
-}
-
-.input-shell {
-  display: flex;
-  align-items: center;
-  background: var(--surface-container-low);
-  border-radius: 14px;
-  box-shadow: inset 0 0 0 1.5px rgba(78, 33, 32, 0.08);
-  transition: box-shadow 0.18s ease, background-color 0.18s ease;
-  overflow: hidden;
-}
-
-.input-shell:focus-within {
-  background: #ffffff;
-  box-shadow: inset 0 0 0 2px var(--secondary-dim);
-}
-
-.input-readonly {
-  background: var(--surface-container);
-}
-
-.input-prefix {
-  padding-inline: 12px 6px;
-  font-size: 15px;
-  flex-shrink: 0;
-}
-
-.field-input {
-  flex: 1;
-  min-inline-size: 0;
-  padding: 12px 12px 12px 4px;
+.form-input {
+  width: 100%;
+  min-width: 0;
   border: none;
   outline: none;
   background: transparent;
-  color: var(--on-surface);
-  font-size: 14.5px;
-  font-family: var(--font-family);
+  color: var(--sea-navy-deep);
+  font-size: max(1rem, 16px);
+  line-height: 1.4;
+  padding: 9px 0;
 }
 
-.field-input-plain {
-  padding-left: 14px;
+.form-input::placeholder {
+  color: #8ca4ba;
+  font-size: 14px;
 }
 
-.field-select {
-  padding-left: 12px;
-  cursor: pointer;
-}
-
-.field-input::placeholder,
-.field-textarea::placeholder {
-  color: var(--on-surface-variant);
-  opacity: 0.6;
-}
-
-.field-input:disabled,
-.field-textarea:disabled {
-  opacity: 0.55;
+.form-input:disabled {
+  color: #8ba0b4;
   cursor: not-allowed;
 }
 
-.readonly-hint {
-  font-size: 11.5px;
-  font-weight: 700;
-  padding: 3px 9px;
-  margin-right: 10px;
-  border-radius: 999px;
-  background: var(--surface-container-lowest);
-  color: var(--primary);
-  flex-shrink: 0;
-}
-
-.eye-btn {
-  border: none;
-  background: transparent;
-  color: var(--on-surface-variant);
-  font-size: 12px;
+.form-input-readonly {
+  font-size: 14px;
   font-weight: 600;
-  padding: 0 12px;
+  color: #4b6c88;
+}
+
+.form-select {
   cursor: pointer;
-  font-family: var(--font-family);
 }
 
-.textarea-shell {
-  background: var(--surface-container-low);
-  border-radius: 14px;
-  box-shadow: inset 0 0 0 1.5px rgba(78, 33, 32, 0.08);
-  transition: box-shadow 0.18s ease, background-color 0.18s ease;
-}
-
-.textarea-shell:focus-within {
-  background: #ffffff;
-  box-shadow: inset 0 0 0 2px var(--secondary-dim);
-}
-
-.field-textarea {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 12px 14px;
+.pwd-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  margin-right: -4px;
   border: none;
-  outline: none;
-  resize: vertical;
-  min-height: 98px;
+  border-radius: 8px;
   background: transparent;
-  color: var(--on-surface);
-  font-size: 14.5px;
-  line-height: 1.55;
-  font-family: var(--font-family);
+  color: #6b88a3;
+  cursor: pointer;
+  flex-shrink: 0;
 }
 
-.field-hint {
-  margin: 0;
-  font-size: 12px;
+.pwd-toggle-btn:hover {
+  color: var(--sea-navy);
+  background: #eef6fd;
 }
 
-.field-hint-error {
-  color: var(--error);
+.pwd-toggle-btn:focus-visible {
+  outline: 2px solid var(--sea-azure);
 }
 
-/* 图形验证码 */
-.captcha-row {
+.inline-err-hint {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #c93022;
+}
+
+.captcha-inline {
   display: flex;
-  gap: 10px;
   align-items: stretch;
+  gap: 9px;
 }
 
-.captcha-input-shell {
+.captcha-field-box {
   flex: 1;
+  min-width: 0;
 }
 
-.captcha-text-input {
-  text-transform: uppercase;
-  letter-spacing: 3px;
+.captcha-code-input {
+  letter-spacing: 0.14em;
   font-weight: 700;
 }
 
-.captcha-box {
-  flex-shrink: 0;
-  width: 132px;
-  height: 46px;
+.captcha-img-btn {
+  width: 112px;
+  min-height: 46px;
   padding: 0;
-  border: none;
-  border-radius: 12px;
+  border: 1.5px solid #cfe3f4;
+  border-radius: 10px;
+  background: #eef6fd;
   overflow: hidden;
-  background: var(--surface-container);
-  cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
 }
 
-.captcha-img {
+.captcha-img-btn:hover {
+  border-color: var(--sea-azure);
+}
+
+.captcha-graphic {
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
 }
 
-.captcha-placeholder {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--on-surface-variant);
+.captcha-fallback {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #2c6591;
 }
 
-.alert-banner {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 11px 14px;
-  border-radius: 12px;
-  font-size: 13px;
-  line-height: 1.5;
-  margin-bottom: 12px;
-}
-
-.alert-error {
-  background: var(--error-container);
-  color: var(--error);
-}
-
-/* ============ 区块 5：联系我们与玩家留言板 ============ */
-.contact-section {
-  scroll-margin-top: 76px;
-  background: linear-gradient(180deg, var(--surface-container-lowest), #fff5f3);
-}
-
-.contact-header {
-  margin-bottom: 22px;
-}
-
-.contact-eyebrow {
-  display: inline-block;
+.channel-badge-chip {
   font-size: 11.5px;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  color: var(--primary);
-  background: var(--primary-container);
-  padding: 4px 10px;
+  font-weight: 700;
+  padding: 3px 8px;
   border-radius: 999px;
-  margin-bottom: 8px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
-.contact-title {
-  margin: 0 0 6px;
-  font-size: 24px;
+.chip-ok {
+  background: #dcf4e7;
+  color: #157347;
+}
+
+.chip-warn {
+  background: #fef1d8;
+  color: #b45309;
+}
+
+.alert-box {
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.alert-danger {
+  background: #fef1ef;
+  border: 1px solid #f7c7c1;
+  color: #b42318;
+}
+
+.btn-submit-orange {
+  width: 100%;
+  min-height: 48px;
+  border: none;
+  border-radius: 11px;
+  background: linear-gradient(180deg, #ffa438 0%, #f47418 100%);
+  color: #ffffff;
+  font-size: 16.5px;
   font-weight: 800;
-  color: var(--on-surface);
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.4),
+    0 6px 16px rgba(244, 116, 24, 0.3);
+  transition: transform 0.16s ease, filter 0.16s ease;
 }
 
-.contact-subtitle {
+.btn-submit-orange:hover:not(:disabled) {
+  filter: brightness(1.04);
+}
+
+.btn-submit-orange:active:not(:disabled) {
+  transform: scale(0.99);
+}
+
+.btn-submit-orange:disabled {
+  opacity: 0.56;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.reg-footer-hint {
+  text-align: center;
+  font-size: 13px;
+  color: var(--sea-muted);
+  margin-top: 2px;
+}
+
+.inline-link {
+  color: var(--sea-azure);
+  font-weight: 700;
+  text-decoration: none;
+  margin-left: 4px;
+}
+
+.inline-link:hover {
+  text-decoration: underline;
+}
+
+/* ============ 5B. 会员专属福利（双卡并排图卡） ============ */
+.vip-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.vip-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: left;
+  min-height: 126px;
+  padding: 12px 11px;
+  border-radius: 13px;
+  border: 1.5px solid rgba(255, 255, 255, 0.9);
+  overflow: hidden;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 6px 18px rgba(18, 61, 99, 0.09);
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.vip-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 22px rgba(18, 61, 99, 0.14);
+}
+
+.vip-card:focus-visible {
+  outline: 2.5px solid var(--sea-azure);
+  outline-offset: 2px;
+}
+
+.vip-card-monthly {
+  background: #e3f2fd;
+  border-color: #c5e2f8;
+}
+
+.vip-card-lifetime {
+  background: #fdf6e7;
+  border-color: #f3dfb6;
+}
+
+.vip-card-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: right bottom;
+  pointer-events: none;
+}
+
+.vip-card-scrim {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.vip-scrim-blue {
+  background: linear-gradient(
+    118deg,
+    rgba(242, 249, 255, 0.96) 0%,
+    rgba(235, 247, 255, 0.88) 54%,
+    rgba(235, 247, 255, 0.14) 80%
+  );
+}
+
+.vip-scrim-gold {
+  background: linear-gradient(
+    118deg,
+    rgba(255, 251, 241, 0.96) 0%,
+    rgba(253, 245, 224, 0.88) 54%,
+    rgba(253, 245, 224, 0.14) 80%
+  );
+}
+
+.vip-card-content {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  max-width: 100%;
+}
+
+.vip-card-title {
   margin: 0;
+  font-size: 16.5px;
+  font-weight: 900;
+  color: var(--sea-navy-deep);
+  line-height: 1.2;
+}
+
+.vip-title-gold {
+  color: #5b340a;
+}
+
+.vip-card-desc {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: #1f4566;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.vip-num-blue {
+  font-size: 14.5px;
+  font-weight: 900;
+  color: #e66a12;
+}
+
+.vip-num-gold {
+  font-size: 14.5px;
+  font-weight: 900;
+  color: #d9640b;
+}
+
+.vip-card-meta {
+  margin: 0 0 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #3b5b78;
+}
+
+.vip-price-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 72px;
+  height: 27px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ffa438 0%, #f47418 100%);
+  color: #ffffff;
   font-size: 14px;
-  color: var(--on-surface-variant);
-  line-height: 1.6;
+  font-weight: 800;
+  box-shadow: 0 3px 10px rgba(244, 116, 24, 0.34);
+}
+
+/* ============ 5C. 最新公告卡片 ============ */
+.notice-card {
+  padding: 13px 14px 10px;
+}
+
+.notice-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #eef5fb;
+}
+
+.notice-megaphone {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: #fff1e2;
+  color: #f47418;
+}
+
+.more-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border: none;
+  background: transparent;
+  color: var(--sea-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 4px 2px;
+}
+
+.more-link-btn:hover {
+  color: var(--sea-azure);
+}
+
+.notice-list {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+
+.notice-row + .notice-row {
+  border-top: 1px dashed #edf4fa;
+}
+
+.notice-row-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 2px;
+  border: none;
+  background: transparent;
+  color: var(--sea-navy);
+  text-align: left;
+  cursor: pointer;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.notice-row-btn:hover .notice-row-title {
+  color: var(--sea-azure);
+}
+
+.notice-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--sea-azure);
+  flex-shrink: 0;
+}
+
+.notice-row-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notice-chevron {
+  color: #93acc2;
+  flex-shrink: 0;
+}
+
+/* ============ 6. 星石大版本 · 6 项横向可滑动轮播 ============ */
+.features-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.features-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.features-helm-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.carousel-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.carousel-arrow-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  border: 1px solid #cce1f2;
+  background: #ffffff;
+  color: var(--sea-navy);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.carousel-arrow-btn:hover:not(:disabled) {
+  background: #e9f5fe;
+  border-color: var(--sea-azure);
+}
+
+.carousel-arrow-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.carousel-arrow-btn:focus-visible {
+  outline: 2px solid var(--sea-azure);
+  outline-offset: 2px;
+}
+
+.feature-carousel-track {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding: 2px 2px 6px;
+}
+
+.feature-carousel-track::-webkit-scrollbar {
+  display: none;
+}
+
+.feature-carousel-track:focus-visible {
+  outline: 2px solid var(--sea-azure);
+  outline-offset: 2px;
+  border-radius: 14px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .feature-carousel-track {
+    scroll-behavior: smooth;
+  }
+}
+
+.feature-slide-card {
+  position: relative;
+  flex: 0 0 84%;
+  scroll-snap-align: start;
+  aspect-ratio: 16 / 9;
+  min-height: 158px;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1.5px solid #ffffff;
+  background: #e6f3fd;
+  box-shadow: 0 6px 18px rgba(18, 61, 99, 0.085);
+}
+
+.feature-slide-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: right center;
+  display: block;
+}
+
+.feature-slide-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    96deg,
+    rgba(241, 249, 255, 0.96) 0%,
+    rgba(235, 247, 255, 0.9) 44%,
+    rgba(235, 247, 255, 0.18) 65%,
+    rgba(235, 247, 255, 0) 80%
+  );
+  pointer-events: none;
+}
+
+.feature-slide-copy {
+  position: relative;
+  z-index: 2;
+  height: 100%;
+  max-width: 56%;
+  padding: 14px 12px 14px 15px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+  box-sizing: border-box;
+}
+
+.feature-tag {
+  align-self: flex-start;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(22, 138, 199, 0.13);
+  color: #0e679b;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.feature-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 900;
+  color: var(--sea-navy-deep);
+  line-height: 1.2;
+}
+
+.feature-highlight {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #1672ab;
+  line-height: 1.35;
+}
+
+.feature-desc {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: #466581;
+  line-height: 1.4;
+}
+
+.carousel-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+
+.carousel-dot-hit {
+  min-width: 24px;
+  min-height: 24px;
+  border: none;
+  background: transparent;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.carousel-dot-hit:focus-visible {
+  outline: 2px solid var(--sea-azure);
+  border-radius: 999px;
+}
+
+.carousel-dot-bar {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #bfd8ec;
+  transition: width 0.2s ease, background-color 0.2s ease;
+}
+
+.carousel-dot-bar.active {
+  width: 22px;
+  background: var(--sea-navy);
+}
+
+/* ============ 7. 玩家服务中心（折叠条 + 完整客服留言板） ============ */
+.service-section {
+  overflow: hidden;
+}
+
+.service-summary-bar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 13px 15px;
+  border: none;
+  background: #ffffff;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.service-summary-bar:hover {
+  background: #f6fbff;
+}
+
+.service-summary-bar:focus-visible {
+  outline: 2px solid var(--sea-azure);
+  outline-offset: -2px;
+}
+
+.service-summary-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.service-headset-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: #eaf5fe;
+  color: var(--sea-navy);
+  flex-shrink: 0;
+}
+
+.service-summary-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.service-title {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 800;
+  color: var(--sea-navy-deep);
+}
+
+.service-hint {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--sea-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.service-toggle-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #6b89a4;
+  flex-shrink: 0;
+  transition: transform 0.2s ease;
+}
+
+.service-toggle-chevron.rotated {
+  transform: rotate(90deg);
+}
+
+.service-panel {
+  border-top: 1px solid #ebf4fb;
+  padding: 16px 15px 18px;
+  background: #fbfdff;
 }
 
 .contact-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr);
-  gap: 22px;
-  align-items: start;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
 .contact-aside {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
 }
 
-.aside-box {
-  padding: 18px;
-  border-radius: 18px;
-  background: var(--surface-container-low);
+.aside-card {
+  padding: 13px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1px solid #e1eff9;
 }
 
-.aside-box-warm {
-  background: linear-gradient(145deg, #fff1ee, #ffe5e0);
+.aside-card-blue {
+  background: #eff7fe;
+  border-color: #d0e7f8;
 }
 
-.aside-box-teal {
-  background: linear-gradient(145deg, #ebfbf9, #d2f6f0);
+.aside-card-gold {
+  background: #fffaf0;
+  border-color: #f3dfba;
 }
 
 .aside-title {
-  margin: 0 0 10px;
-  font-size: 15px;
+  margin: 0 0 8px;
+  font-size: 14px;
   font-weight: 800;
-  color: var(--on-surface);
+  color: var(--sea-navy-deep);
 }
 
 .aside-points {
-  list-style: none;
   margin: 0;
-  padding: 0;
+  padding-left: 17px;
   display: flex;
   flex-direction: column;
-  gap: 9px;
-  font-size: 13.5px;
-  color: var(--on-surface-variant);
-  line-height: 1.55;
-}
-
-.aside-points li {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-}
-
-.aside-dot {
-  flex-shrink: 0;
+  gap: 5px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #365674;
 }
 
 .aside-kefu-text {
-  margin: 0 0 12px;
+  margin: 0 0 10px;
   font-size: 13.5px;
   font-weight: 700;
-  color: var(--on-surface);
+  color: var(--sea-navy-deep);
   word-break: break-all;
 }
 
@@ -2840,178 +3494,329 @@ useHead(() => ({
 .quick-topic-list {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 7px;
 }
 
 .quick-topic-btn {
-  border: none;
-  padding: 7px 12px;
-  border-radius: 999px;
-  background: var(--surface-container-lowest);
-  color: var(--on-surface);
+  border: 1px solid #cbe2f4;
+  background: #f4faff;
+  color: var(--sea-navy);
   font-size: 12.5px;
-  font-weight: 600;
+  font-weight: 700;
+  padding: 7px 11px;
+  border-radius: 999px;
   cursor: pointer;
-  font-family: var(--font-family);
-  box-shadow: 0 2px 8px rgba(78, 33, 32, 0.06);
-  transition: background-color 0.16s ease, transform 0.16s ease;
 }
 
 .quick-topic-btn:hover {
-  background: var(--primary-container);
-  color: var(--primary);
-  transform: translateY(-1px);
-}
-
-.contact-form-wrap {
-  padding: 20px;
-  border-radius: 20px;
-  background: #ffffff;
-  box-shadow: 0 10px 30px -12px rgba(78, 33, 32, 0.1);
+  background: #e4f3fe;
+  border-color: var(--sea-azure);
 }
 
 .pill-radio-group {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 7px;
 }
 
 .pill-choice {
-  border: none;
-  padding: 7px 14px;
+  padding: 7px 12px;
   border-radius: 999px;
-  background: var(--surface-container-low);
-  color: var(--on-surface-variant);
+  border: 1.5px solid #d2e4f3;
+  background: #ffffff;
+  color: #355876;
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 700;
   cursor: pointer;
-  font-family: var(--font-family);
-  transition: all 0.16s ease;
-}
-
-.pill-choice:hover {
-  background: var(--surface-container);
-  color: var(--on-surface);
 }
 
 .pill-choice.active {
-  background: var(--primary);
+  background: var(--sea-navy);
+  border-color: var(--sea-navy);
   color: #ffffff;
-  box-shadow: 0 6px 14px -4px rgba(168, 50, 6, 0.4);
 }
 
-.contact-input-row {
+.contact-split-row {
   display: grid;
-  grid-template-columns: 150px minmax(0, 1fr);
-  gap: 12px;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 9px;
+}
+
+.label-split {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.char-counter {
+  font-size: 12px;
+  color: var(--sea-muted);
+}
+
+.textarea-box {
+  background: #ffffff;
+  border: 1.5px solid #d4e4f2;
+  border-radius: 10px;
+  padding: 8px 12px;
+}
+
+.textarea-box:focus-within {
+  border-color: var(--sea-azure);
+  box-shadow: 0 0 0 3px rgba(22, 138, 199, 0.14);
+}
+
+.form-textarea {
+  width: 100%;
+  border: none;
+  outline: none;
+  resize: vertical;
+  background: transparent;
+  font-family: inherit;
+  font-size: max(1rem, 16px);
+  line-height: 1.5;
+  color: var(--sea-navy-deep);
 }
 
 .feedback-success-card {
+  padding: 24px 16px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1px solid #cce7d9;
   text-align: center;
-  padding: 24px 12px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
 }
 
-.success-icon-circle {
-  width: 56px;
-  height: 56px;
+.success-badge-circle {
+  width: 48px;
+  height: 48px;
   border-radius: 50%;
-  background: linear-gradient(135deg, var(--secondary), var(--secondary-dim));
-  color: var(--on-secondary);
-  font-size: 28px;
+  background: linear-gradient(135deg, #22b568, #148a4c);
+  color: #ffffff;
+  font-size: 24px;
   font-weight: 900;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
-.success-icon-lg {
-  margin-inline: auto;
-  margin-bottom: 8px;
+.success-badge-lg {
+  width: 58px;
+  height: 58px;
+  font-size: 28px;
+  margin: 0 auto 8px;
 }
 
-.success-title {
+.success-heading {
   margin: 0;
-  font-size: 19px;
+  font-size: 16.5px;
   font-weight: 800;
-  color: var(--on-surface);
+  color: var(--sea-navy-deep);
 }
 
-.success-desc {
+.success-sub {
   margin: 0;
-  font-size: 13.5px;
-  color: var(--on-surface-variant);
-  max-width: 420px;
-  line-height: 1.6;
+  font-size: 13px;
+  color: var(--sea-muted);
+  line-height: 1.55;
 }
 
 .ticket-pill {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 14px;
-  border-radius: 999px;
-  background: var(--surface-container-low);
   flex-wrap: wrap;
   justify-content: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: #edf6fd;
+  border: 1px solid #c9e1f4;
 }
 
 .ticket-label {
   font-size: 12px;
-  color: var(--on-surface-variant);
+  color: var(--sea-muted);
 }
 
 .ticket-code {
-  font-size: 15px;
+  font-size: 13.5px;
   font-weight: 800;
-  color: var(--primary);
-  letter-spacing: 0.04em;
+  color: var(--sea-navy-deep);
 }
 
-/* ============ 页脚 ============ */
+/* ============ 8. 页脚 ============ */
 .site-footer {
-  border-top: 1px solid rgba(78, 33, 32, 0.08);
-  padding: 22px 0 32px;
+  padding: 14px 0 calc(84px + env(safe-area-inset-bottom));
+  border-top: 1px solid rgba(18, 61, 99, 0.08);
+  text-align: center;
 }
 
 .footer-inner {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .footer-copy {
   margin: 0;
   font-size: 12.5px;
-  color: var(--on-surface-variant);
+  color: #6a86a0;
 }
 
 .footer-links {
   display: flex;
-  align-items: center;
-  gap: 14px;
   flex-wrap: wrap;
+  justify-content: center;
+  gap: 14px;
 }
 
 .footer-link-btn {
   border: none;
   background: transparent;
-  padding: 0;
-  color: var(--on-surface-variant);
+  color: #4f708e;
   font-size: 12.5px;
   font-weight: 600;
   text-decoration: none;
   cursor: pointer;
-  font-family: var(--font-family);
+  padding: 2px 4px;
 }
 
 .footer-link-btn:hover {
-  color: var(--primary);
+  color: var(--sea-azure);
+}
+
+/* ============ 9. 移动端底部固定行动栏 ============ */
+.mobile-bottom-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 50;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  min-height: 58px;
+  padding: 6px 12px calc(6px + env(safe-area-inset-bottom));
+  background: linear-gradient(180deg, #133f6b 0%, #0b2948 100%);
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 -6px 20px rgba(8, 28, 52, 0.24);
+  transition: transform 0.2s ease, opacity 0.2s ease;
+}
+
+.mobile-bottom-bar.bar-hidden-on-input {
+  transform: translateY(120%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.mbar-item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  border: none;
+  background: transparent;
+  color: #e6f2fc;
+  font-size: 14.5px;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.mbar-item:active {
+  opacity: 0.8;
+}
+
+.mbar-download-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 148px;
+  height: 48px;
+  margin-top: -12px;
+  padding: 0 20px;
+  border-radius: 13px;
+  border: 2px solid rgba(255, 255, 255, 0.32);
+  background: linear-gradient(180deg, #ffa940 0%, #f47418 100%);
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 6px 16px rgba(244, 116, 24, 0.42);
+}
+
+.mbar-download-btn:active {
+  transform: scale(0.97);
+}
+
+/* ============ 通用次级按钮 ============ */
+.btn-solid-orange,
+.btn-solid-navy,
+.btn-outline-sea,
+.btn-ghost-plain {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 10px;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+  transition: filter 0.16s ease, background-color 0.16s ease;
+}
+
+.btn-solid-orange {
+  border: none;
+  background: linear-gradient(180deg, #ffa438 0%, #f47418 100%);
+  color: #ffffff;
+}
+
+.btn-solid-navy {
+  border: none;
+  background: linear-gradient(180deg, #1d578c 0%, #0e345c 100%);
+  color: #ffffff;
+}
+
+.btn-outline-sea {
+  border: 1.5px solid #bdd9f0;
+  background: #ffffff;
+  color: var(--sea-navy);
+}
+
+.btn-outline-sea:hover {
+  background: #eff7fe;
+}
+
+.btn-ghost-plain {
+  border: none;
+  background: transparent;
+  color: var(--sea-muted);
+  font-size: 13.5px;
+  padding: 8px 12px;
+}
+
+.btn-sm {
+  height: 34px;
+  padding: 0 13px;
+  font-size: 13px;
+}
+
+.btn-md {
+  height: 40px;
+  padding: 0 16px;
+  font-size: 14px;
+}
+
+.btn-block {
+  width: 100%;
+  min-height: 46px;
+  font-size: 15.5px;
 }
 
 /* ============ 原生 Dialog 弹窗 ============ */
@@ -3019,24 +3824,27 @@ useHead(() => ({
   border: none;
   padding: 0;
   margin: auto;
-  max-width: min(480px, calc(100% - 28px));
-  width: 100%;
-  border-radius: 24px;
+  width: min(92vw, 460px);
+  max-height: 86dvh;
+  border-radius: 16px;
   background: transparent;
-  overscroll-behavior: contain;
+  overflow: visible;
 }
 
 .native-dialog::backdrop {
-  background: rgba(46, 18, 16, 0.52);
-  backdrop-filter: blur(5px);
+  background: rgba(9, 30, 56, 0.56);
+  backdrop-filter: blur(4px);
 }
 
 .dialog-panel {
-  background: var(--surface-container-lowest);
-  color: var(--on-surface);
-  border-radius: 24px;
-  padding: 24px;
-  box-shadow: 0 32px 64px -12px rgba(46, 18, 16, 0.35);
+  background: #ffffff;
+  border-radius: 16px;
+  padding: 20px 18px;
+  color: var(--sea-navy-deep);
+  box-shadow: 0 22px 48px rgba(8, 30, 56, 0.28);
+  max-height: 86dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .dialog-center {
@@ -3047,87 +3855,110 @@ useHead(() => ({
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   margin-bottom: 12px;
 }
 
 .dialog-title {
   margin: 0;
-  font-size: 19px;
+  font-size: 17.5px;
   font-weight: 800;
+  color: var(--sea-navy-deep);
 }
 
 .dialog-close-btn {
   width: 32px;
   height: 32px;
-  border-radius: 50%;
   border: none;
-  background: var(--surface-container);
-  color: var(--on-surface);
-  cursor: pointer;
+  border-radius: 999px;
+  background: #edf5fc;
+  color: var(--sea-navy);
   font-size: 14px;
-  flex-shrink: 0;
+  font-weight: 700;
+  cursor: pointer;
 }
 
 .dialog-lead {
-  margin: 0 0 18px;
+  margin: 0 0 14px;
   font-size: 13.5px;
-  color: var(--on-surface-variant);
   line-height: 1.6;
+  color: var(--sea-muted);
 }
 
 .download-options {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
 .download-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 14px;
-  border-radius: 16px;
-  background: var(--surface-container-low);
-  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  background: #f3f9fe;
+  border: 1px solid #d8eaf8;
 }
 
 .download-row-meta {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
 }
 
-.dl-icon {
-  font-size: 24px;
+.dl-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 900;
+  flex-shrink: 0;
+}
+
+.dl-badge-android {
+  background: #dff4e8;
+  color: #157347;
+}
+
+.dl-badge-ios {
+  background: #e1effc;
+  color: #0e588a;
 }
 
 .dl-title {
   margin: 0 0 2px;
-  font-size: 14.5px;
-  font-weight: 700;
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--sea-navy-deep);
 }
 
 .dl-sub {
   margin: 0;
   font-size: 12px;
-  color: var(--on-surface-variant);
+  color: var(--sea-muted);
 }
 
 .download-row-actions {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-shrink: 0;
 }
 
 .dialog-tip {
-  margin-top: 14px;
+  margin-top: 12px;
   padding: 10px 12px;
-  border-radius: 12px;
-  background: var(--surface-container);
+  border-radius: 10px;
+  background: #fff8eb;
+  border: 1px solid #f4dfb6;
   font-size: 12.5px;
-  color: var(--on-surface-variant);
+  color: #8a5308;
   line-height: 1.5;
 }
 
@@ -3135,177 +3966,296 @@ useHead(() => ({
   display: flex;
   flex-direction: column;
   gap: 10px;
+  margin-top: 14px;
 }
 
 .dialog-cta-row {
   display: flex;
   justify-content: flex-end;
-  gap: 10px;
-  margin-top: 18px;
-  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
 }
 
-.benefits-modal-body {
+.benefits-modal-body,
+.notice-modal-body {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.benefit-summary-item,
+.notice-modal-section {
+  padding: 11px 12px;
+  border-radius: 10px;
+  background: #f3f9fe;
+  border: 1px solid #dcecf8;
   font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--sea-navy);
+}
+
+.notice-modal-section.highlighted {
+  background: #eaf5fe;
+  border-color: #9acbef;
+}
+
+.notice-modal-heading {
+  margin: 0 0 5px;
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--sea-navy-deep);
+}
+
+.notice-modal-text {
+  margin: 0;
+  font-size: 13px;
+  color: #365674;
   line-height: 1.6;
 }
 
-.benefit-summary-item {
-  padding: 10px 14px;
-  border-radius: 12px;
-  background: var(--surface-container-low);
+.notice-highlights-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  color: #365674;
+  line-height: 1.65;
 }
 
 .benefit-extra-note {
-  margin: 4px 0 0;
-  font-size: 12.5px;
-  color: var(--on-surface-variant);
-  white-space: pre-line;
-}
-
-/* 灯箱弹窗 */
-.lightbox-dialog {
-  max-width: min(920px, calc(100% - 24px));
-}
-
-.lightbox-panel {
-  position: relative;
-  background: #1a1010;
-  border-radius: 22px;
-  overflow: hidden;
-  color: #ffffff;
-}
-
-.lightbox-close {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  z-index: 2;
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  border: none;
-  background: rgba(0, 0, 0, 0.55);
-  color: #ffffff;
-  font-size: 15px;
-  cursor: pointer;
-}
-
-.lightbox-img {
-  width: 100%;
-  max-height: 70dvh;
-  object-fit: contain;
-  display: block;
-  background: #120a0a;
-}
-
-.lightbox-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 14px 18px;
-  flex-wrap: wrap;
-}
-
-.lightbox-title {
   margin: 0;
-  font-size: 16px;
-  font-weight: 700;
-}
-
-.lightbox-sub {
-  margin: 3px 0 0;
   font-size: 12.5px;
-  color: rgba(255, 255, 255, 0.75);
+  color: var(--sea-muted);
+  line-height: 1.5;
 }
 
-.lightbox-nav {
-  display: flex;
-  gap: 8px;
-}
-
-/* ============ 响应式适配 ============ */
-@media (max-width: 900px) {
-  .quick-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+/* ============ 超窄屏适配（<= 350px） ============ */
+@media (max-width: 350px) {
+  .vip-cards-grid {
+    grid-template-columns: 1fr;
   }
-  .two-col-grid,
-  .contact-grid {
-    grid-template-columns: minmax(0, 1fr);
+
+  .contact-split-row {
+    grid-template-columns: 1fr;
+  }
+
+  .brand-title {
+    font-size: 15.5px;
+  }
+
+  .mbar-download-btn {
+    min-width: 126px;
+    padding: 0 14px;
+    font-size: 14.5px;
   }
 }
 
-@media (max-width: 768px) {
+/* ============ 平板端适配（>= 640px） ============ */
+@media (min-width: 640px) {
   .container {
-    padding-inline: 14px;
+    padding-inline: 20px;
   }
-  .surface-card {
-    padding: 18px;
-    border-radius: 20px;
+
+  .hide-xs {
+    display: inline;
   }
-  .hero-rail {
-    display: flex;
-    overflow-x: auto;
-    scroll-snap-type: x mandatory;
-    scroll-behavior: smooth;
-    gap: 12px;
-    scrollbar-width: none;
+
+  .hero-frame {
+    aspect-ratio: 21 / 9;
+    max-height: 330px;
   }
-  .hero-rail::-webkit-scrollbar {
-    display: none;
+
+  .hero-copy-layer {
+    max-width: 1120px;
+    margin-inline: auto;
+    padding: 20px 28px 28px;
   }
-  .hero-card {
-    flex: 0 0 88%;
-    scroll-snap-align: start;
-    border-radius: 18px;
+
+  .feature-slide-card {
+    flex: 0 0 48%;
   }
-  .hero-dots {
-    display: flex;
+
+  .vip-card {
+    min-height: 144px;
+    padding: 16px 16px;
   }
-  .hero-zoom-badge {
-    display: none;
+
+  .vip-card-title {
+    font-size: 19px;
   }
-  .app-icon {
-    width: 60px;
+
+  .vip-card-desc {
+    font-size: 13px;
+  }
+}
+
+/* ============ 桌面端响应式扩展（>= 960px） ============ */
+@media (min-width: 960px) {
+  .header-inner {
     height: 60px;
   }
-  .app-name {
-    font-size: 22px;
-  }
-  .app-cta-group {
-    width: 100%;
-  }
-  .app-cta-group .btn {
-    flex: 1;
-  }
-  .contact-input-row {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .contact-form-wrap {
-    padding: 16px;
-  }
-}
 
-@media (max-width: 520px) {
-  .hide-xs,
-  .brand-badge {
+  .brand-title {
+    font-size: 19px;
+  }
+
+  .desktop-nav {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+  }
+
+  .desktop-nav-link {
+    font-size: 14.5px;
+    font-weight: 700;
+    color: #325777;
+    text-decoration: none;
+    transition: color 0.16s ease;
+  }
+
+  .desktop-nav-link:hover {
+    color: var(--sea-azure);
+  }
+
+  .hero-band {
+    max-width: 1120px;
+    margin: 16px auto 0;
+    padding-inline: 20px;
+    box-sizing: border-box;
+  }
+
+  .hero-frame {
+    border-radius: 20px;
+    max-height: 390px;
+    box-shadow: 0 16px 36px rgba(14, 50, 86, 0.15);
+  }
+
+  .hero-wave-fade {
     display: none;
   }
-  .logged-pill {
-    max-width: 155px;
-    padding: 5px 9px;
-    font-size: 11.5px;
+
+  .hero-copy-layer {
+    padding: 28px 44px;
   }
-  .logged-sep,
-  .logged-coins {
+
+  .hero-copy {
+    max-width: 48%;
+    gap: 12px;
+  }
+
+  .hero-version-pill {
+    font-size: 13px;
+    padding: 5px 14px;
+  }
+
+  .main-flow {
+    gap: 20px;
+    padding-top: 18px;
+    padding-bottom: 42px;
+  }
+
+  .cta-twin-grid {
+    max-width: 620px;
+    margin-inline: auto;
+    width: 100%;
+    gap: 16px;
+  }
+
+  .cta-btn {
+    min-height: 54px;
+    font-size: 17px;
+  }
+
+  .quick-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  .quick-cell {
+    min-height: 98px;
+  }
+
+  .quick-cell::before {
     display: none;
   }
-  .benefit-cards-row {
-    grid-template-columns: minmax(0, 1fr);
+
+  .quick-cell:not(:nth-child(3n))::after {
+    display: none;
+  }
+
+  .quick-cell:not(:last-child)::after {
+    content: '';
+    display: block;
+    position: absolute;
+    top: 20%;
+    bottom: 20%;
+    right: 0;
+    width: 1px;
+    background: #edf4fa;
+  }
+
+  .quick-prop-icon {
+    width: 52px;
+    height: 52px;
+  }
+
+  .quick-title {
+    font-size: 14px;
+  }
+
+  .core-conversion-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1.06fr) minmax(0, 0.94fr);
+    align-items: start;
+    gap: 18px;
+  }
+
+  .register-card {
+    padding: 22px 24px 24px;
+  }
+
+  .vip-cards-grid {
+    gap: 14px;
+  }
+
+  .vip-card {
+    min-height: 168px;
+    padding: 18px 18px;
+  }
+
+  .notice-card {
+    padding: 18px 20px 14px;
+  }
+
+  .feature-slide-card {
+    flex: 0 0 calc((100% - 24px) / 3);
+    min-height: 196px;
+  }
+
+  .feature-slide-copy {
+    max-width: 61%;
+  }
+
+  .contact-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+    gap: 22px;
+    align-items: start;
+  }
+
+  .service-panel {
+    padding: 20px 24px 24px;
+  }
+
+  .site-footer {
+    padding: 22px 0 32px;
+  }
+
+  .footer-inner {
+    flex-direction: row;
+    justify-content: space-between;
+  }
+
+  .mobile-bottom-bar {
+    display: none;
   }
 }
 </style>

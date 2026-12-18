@@ -6,7 +6,7 @@
 
 <style scoped>
 .auth-layout {
-  min-height: 100vh;
-  background: #fff4f3 !important;
+  min-height: 100dvh;
+  background: #fff4f3;
 }
 </style>
