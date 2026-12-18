@@ -55,39 +55,28 @@
       </div>
     </header>
 
-    <!-- 区块 1：轻量级 Hero 主视觉（移动端 215–255px 紧凑展示，不占满全屏） -->
+    <!-- 区块 1：主视觉（完整展示 16:9 宣传海报，不遮挡海报内 Logo 与标题） -->
     <section class="hero-band" aria-label="星石大版本主视觉">
-      <div class="hero-frame">
-        <picture>
-          <source
-            media="(max-width: 640px)"
-            srcset="/images/landing/hero-main-sm.webp"
-            type="image/webp"
-          />
+      <div class="hero-card-shell">
+        <div class="hero-frame">
           <img
-            src="/images/landing/hero-main.webp"
+            src="/images/landing/hero-main.jpg"
             :alt="`${displayBrandName} 2026年12月星石大版本主视觉`"
             class="hero-bg-img"
-            width="1280"
-            height="720"
+            width="1024"
+            height="576"
             fetchpriority="high"
             decoding="async"
           />
-        </picture>
-        <div class="hero-scrim" aria-hidden="true"></div>
-        <div class="hero-wave-fade" aria-hidden="true"></div>
+        </div>
 
-        <div class="hero-copy-layer">
-          <div class="hero-copy">
-            <span class="hero-version-pill">
-              <span class="pill-star" aria-hidden="true">✦</span>
-              <span>2026年12月 · 星石大版本</span>
-            </span>
-            <h1 class="hero-headline">
-              一折畅玩，<br />热血再启航！
-            </h1>
-            <p class="hero-tagline">低门槛养成 · 高福利冒险</p>
-          </div>
+        <div class="hero-info-strip">
+          <span class="hero-version-pill">
+            <span class="pill-star" aria-hidden="true">✦</span>
+            <span>2026年12月 · 星石大版本</span>
+          </span>
+          <h1 class="hero-headline">一折畅玩，热血再启航！</h1>
+          <p class="hero-tagline">低门槛养成 · 高福利冒险</p>
         </div>
       </div>
     </section>
@@ -1373,7 +1362,7 @@ const featureSlides: FeatureSlide[] = [
     title: '顶级伙伴集结',
     highlight: '五档路飞 · 四皇红发 · 五老星萨坦圣',
     desc: '巅峰阵容集结，开启全新战力时代',
-    image: '/images/landing/feat-1.webp',
+    image: '/images/landing/feat-1.jpg',
   },
   {
     id: 'content',
@@ -2221,70 +2210,44 @@ useHead(() => ({
   display: none;
 }
 
-/* ============ 2. Hero 主视觉（移动端紧凑，PC 居中宽幅） ============ */
+/* ============ 2. Hero 主视觉（完整 16:9 展示，零遮挡、零裁切） ============ */
 .hero-band {
   width: 100%;
+}
+
+.hero-card-shell {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  background: linear-gradient(180deg, #102b4b 0%, #143d66 100%);
 }
 
 .hero-frame {
   position: relative;
   width: 100%;
-  aspect-ratio: 16 / 9.2;
-  min-height: 210px;
-  max-height: 265px;
+  aspect-ratio: 16 / 9;
   overflow: hidden;
-  background: linear-gradient(135deg, #10609f 0%, #3ca4dc 100%);
+  background: #0e1624;
 }
 
 .hero-bg-img {
-  position: absolute;
-  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: 62% 24%;
+  object-position: center center;
   display: block;
 }
 
-.hero-scrim {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    96deg,
-    rgba(9, 44, 84, 0.74) 0%,
-    rgba(13, 66, 118, 0.44) 48%,
-    rgba(13, 66, 118, 0.06) 72%,
-    rgba(13, 66, 118, 0) 100%
-  );
-  pointer-events: none;
-}
-
-.hero-wave-fade {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -1px;
-  height: 28px;
-  background: linear-gradient(180deg, rgba(231, 243, 252, 0) 0%, rgba(231, 243, 252, 0.94) 85%, #e7f3fc 100%);
-  pointer-events: none;
-}
-
-.hero-copy-layer {
-  position: relative;
-  z-index: 2;
-  height: 100%;
+.hero-info-strip {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  padding: 12px 16px 22px;
-  box-sizing: border-box;
-}
-
-.hero-copy {
-  max-width: 60%;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 7px;
+  justify-content: center;
+  gap: 6px 10px;
+  padding: 9px 14px 11px;
+  background: linear-gradient(90deg, #0d3257 0%, #154e82 52%, #0e3760 100%);
+  border-top: 1px solid rgba(241, 198, 106, 0.28);
+  text-align: center;
 }
 
 .hero-version-pill {
@@ -2293,13 +2256,12 @@ useHead(() => ({
   gap: 5px;
   padding: 3px 10px;
   border-radius: 999px;
-  background: rgba(11, 46, 84, 0.72);
-  border: 1px solid rgba(241, 198, 106, 0.8);
+  background: rgba(8, 32, 60, 0.65);
+  border: 1px solid rgba(241, 198, 106, 0.78);
   color: #fff3cf;
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.02em;
-  box-shadow: 0 2px 8px rgba(7, 29, 58, 0.25);
 }
 
 .pill-star {
@@ -2309,22 +2271,18 @@ useHead(() => ({
 
 .hero-headline {
   margin: 0;
-  font-size: clamp(21px, 5.9vw, 38px);
-  line-height: 1.18;
+  font-size: clamp(16px, 4.4vw, 22px);
+  line-height: 1.25;
   font-weight: 900;
   color: #ffffff;
   letter-spacing: -0.01em;
-  text-shadow:
-    0 2px 0 rgba(12, 46, 86, 0.65),
-    0 4px 14px rgba(8, 34, 68, 0.45);
 }
 
 .hero-tagline {
   margin: 0;
-  font-size: clamp(12px, 3.2vw, 16px);
+  font-size: 12px;
   font-weight: 600;
-  color: #eaf6ff;
-  text-shadow: 0 1px 6px rgba(9, 36, 70, 0.55);
+  color: #cbe6fb;
 }
 
 /* ============ 主内容垂直节奏 ============ */
@@ -4060,14 +4018,12 @@ useHead(() => ({
   }
 
   .hero-frame {
-    aspect-ratio: 21 / 9;
-    max-height: 330px;
+    aspect-ratio: 16 / 9;
   }
 
-  .hero-copy-layer {
-    max-width: 1120px;
-    margin-inline: auto;
-    padding: 20px 28px 28px;
+  .hero-info-strip {
+    padding: 12px 24px;
+    gap: 8px 14px;
   }
 
   .feature-slide-card {
@@ -4123,28 +4079,46 @@ useHead(() => ({
     box-sizing: border-box;
   }
 
-  .hero-frame {
+  .hero-card-shell {
+    display: grid;
+    grid-template-columns: minmax(300px, 370px) minmax(0, 1fr);
     border-radius: 20px;
-    max-height: 390px;
-    box-shadow: 0 16px 36px rgba(14, 50, 86, 0.15);
+    overflow: hidden;
+    box-shadow: 0 16px 36px rgba(14, 50, 86, 0.16);
+    background: linear-gradient(135deg, #0d3258 0%, #154d80 100%);
   }
 
-  .hero-wave-fade {
-    display: none;
+  .hero-frame {
+    order: 2;
+    aspect-ratio: 16 / 9;
+    height: 100%;
   }
 
-  .hero-copy-layer {
-    padding: 28px 44px;
-  }
-
-  .hero-copy {
-    max-width: 48%;
+  .hero-info-strip {
+    order: 1;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    text-align: left;
+    padding: 32px 28px;
     gap: 12px;
+    border-top: none;
+    border-right: 1px solid rgba(241, 198, 106, 0.22);
+    background: linear-gradient(160deg, #0b2d50 0%, #165187 100%);
   }
 
   .hero-version-pill {
     font-size: 13px;
     padding: 5px 14px;
+  }
+
+  .hero-headline {
+    font-size: 32px;
+    line-height: 1.2;
+  }
+
+  .hero-tagline {
+    font-size: 15px;
   }
 
   .main-flow {
