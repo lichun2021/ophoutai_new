@@ -1091,6 +1091,18 @@ router.post('/gm/send-items', adminWrap(GMCtrl.sendItems, 'GM发放物资'));
 router.post('/gm/send-items-batch', adminWrap(GMCtrl.sendItemsBatch, 'GM批量发放物资'));
 
 /**
+ * 表格批量导入发奖励 - 预校验（核验区服、游戏库角色与道具）
+ * @route POST /api/gm/batch-reward/validate
+ */
+router.post('/gm/batch-reward/validate', adminWrap(GMCtrl.validateBatchRewards, 'GM表格批量发奖预校验'));
+
+/**
+ * 表格批量导入发奖励 - 执行发放
+ * @route POST /api/gm/batch-reward/send
+ */
+router.post('/gm/batch-reward/send', adminWrap(GMCtrl.sendBatchRewards, 'GM表格批量发奖执行'));
+
+/**
  * GM充值
  * @route POST /api/gm/recharge
  */

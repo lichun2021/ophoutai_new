@@ -40,6 +40,15 @@
           >
             全服发送物资
           </UButton>
+
+          <UButton
+            @click="showExcelRewardModal = true"
+            icon="i-heroicons-table-cells"
+            color="emerald"
+            class="ml-auto"
+          >
+            表格批量发奖励
+          </UButton>
         </div>
       </UCard>
     </div>
@@ -718,6 +727,16 @@
         </template>
       </UCard>
     </UModal>
+
+    <!-- 表格批量导入发奖励对话框 -->
+    <BatchRewardImportModal
+      v-model="showExcelRewardModal"
+      mode="main"
+      :servers="excelRewardServers"
+      :default-server="selectedServer"
+      :items="availableItems"
+      :auth-headers="getAuthHeaders()"
+    />
   </div>
 </template>
 
@@ -751,7 +770,17 @@ interface Player {
 // 服务器列表
 const selectedServer = ref('');
 const serverOptions = ref<{ label: string; value: string }[]>([]);
+const rawServers = ref<Array<{ name: string; bname: string; server_id?: number | null }>>([]);
 const loadingServers = ref(false);
+const showExcelRewardModal = ref(false);
+const excelRewardServers = computed(() =>
+  rawServers.value.map(s => ({
+    identifier: s.bname,
+    name: s.name,
+    bname: s.bname,
+    server_id: s.server_id ?? null
+  }))
+);
 
 // 玩家列表
 const players = ref<Player[]>([]);
@@ -1143,7 +1172,9 @@ const loadServers = async () => {
   loadingServers.value = true;
   try {
     const { data } = await $fetch('/api/gm/servers');
-    serverOptions.value = (data as Array<{ name: string; bname: string }>).map(s => ({
+    const list = (data as Array<{ name: string; bname: string; server_id?: number | null }>) || [];
+    rawServers.value = list;
+    serverOptions.value = list.map(s => ({
       label: s.name,
       value: s.bname
     }));
