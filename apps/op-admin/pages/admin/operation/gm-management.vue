@@ -5,9 +5,14 @@
         <h1 class="text-2xl font-bold text-gray-900">游戏运营</h1>
         <p class="mt-2 text-sm text-gray-500">查询指定区服的角色、管理封禁与禁言并发送定向邮件。</p>
       </div>
-      <UButton v-if="isSuperAdmin" to="/admin/operation/gm-logs" icon="i-heroicons-rectangle-stack" color="gray" variant="soft">
-        操作日志
-      </UButton>
+      <div v-if="isSuperAdmin" class="flex flex-wrap items-center gap-2">
+        <UButton color="emerald" icon="i-heroicons-table-cells" :disabled="isSending" @click="excelRewardOpen = true">
+          表格批量发奖励
+        </UButton>
+        <UButton to="/admin/operation/gm-logs" icon="i-heroicons-rectangle-stack" color="gray" variant="soft">
+          操作日志
+        </UButton>
+      </div>
     </div>
 
     <UAlert v-if="!isSuperAdmin" color="red" icon="i-heroicons-lock-closed" title="仅超级管理员可使用游戏运营功能" />
@@ -260,6 +265,14 @@
           </template>
         </UCard>
       </UModal>
+
+      <BatchRewardImportModal
+        v-model="excelRewardOpen"
+        mode="op"
+        :servers="excelRewardServers"
+        :default-server="selectedServer"
+        :items="itemOptions"
+      />
     </template>
   </div>
 </template>
@@ -371,6 +384,15 @@ const repeatAcknowledged = ref(false);
 const lastAttemptFingerprint = ref('');
 const sendResults = ref<SendResult[]>([]);
 const sendError = ref('');
+const excelRewardOpen = ref(false);
+const excelRewardServers = computed(() => servers.value
+  .filter(server => server.server_id !== null && /^[1-9]\d*$/.test(String(server.server_id)))
+  .map(server => ({
+    identifier: String(server.server_id),
+    name: server.name,
+    bname: server.bname || '',
+    server_id: Number(server.server_id)
+  })));
 let mounted = false;
 let itemSearchTimer: ReturnType<typeof setTimeout> | undefined;
 let itemRequest = 0;

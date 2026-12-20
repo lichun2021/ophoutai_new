@@ -1281,6 +1281,8 @@ router.get('/gm/items', withLogging(GMCtrl.getItems, 'GM查询游戏物品库'))
 router.post('/gm/send-items', adminWrap(GMCtrl.sendItems, 'GM发送附件邮件'));
 router.post('/gm/send-items-batch', adminWrap(GMCtrl.sendItemsBatch, 'GM发送定向批量邮件'));
 router.post('/gm/send-mail', adminWrap(GMCtrl.sendMail, 'GM发送邮件'));
+router.post('/gm/batch-reward/validate', adminWrap(GMCtrl.validateBatchRewards, 'GM表格批量发奖预校验'));
+router.post('/gm/batch-reward/send', adminWrap(GMCtrl.sendBatchRewards, 'GM表格批量发奖执行'));
 
 router.get('/admin/gm-operation-logs', adminWrap(GmLogsCtrl.listLogs, 'GM操作日志查询'));
 
