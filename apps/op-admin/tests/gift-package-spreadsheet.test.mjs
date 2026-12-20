@@ -4,6 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {
   buildTemplateWorkbookData,
+  normalizeGiftItemId,
   parseGiftItemsCell,
   parseGiftPackageRows,
   resolveCategoryValue
@@ -158,4 +159,78 @@ test('op-admin gift pages expose today_recharge_reward category and batch import
 
   assert.ok(giftPackagesVue.includes('/api/admin/gift-packages/batch'));
   assert.ok(giftPackagesVue.includes('downloadImportTemplate'));
+});
+
+test('supports underscore gid_level item IDs in text, JSON, split columns, template, and batch endpoint', () => {
+  assert.equal(normalizeGiftItemId('67174458'), 67174458);
+  assert.equal(normalizeGiftItemId('68550658_4'), '68550658_4');
+  assert.equal(normalizeGiftItemId('67240183_1'), '67240183_1');
+  assert.equal(normalizeGiftItemId('0_1'), null);
+  assert.equal(normalizeGiftItemId('68550658_4_2'), null);
+  assert.equal(normalizeGiftItemId('abc_1'), null);
+
+  const fromText = parseGiftItemsCell('67174458*300000;67174411*1000000;68550658_4*1;67240183_1*1500');
+  assert.deepEqual(fromText.errors, []);
+  assert.deepEqual(fromText.items, [
+    { i: 67174458, a: 300000 },
+    { i: 67174411, a: 1000000 },
+    { i: '68550658_4', a: 1 },
+    { i: '67240183_1', a: 1500 }
+  ]);
+
+  const fromJson = parseGiftItemsCell('[{"i":"68550658_4","a":1},{"i":67174458,"a":10}]');
+  assert.deepEqual(fromJson.errors, []);
+  assert.deepEqual(fromJson.items, [
+    { i: '68550658_4', a: 1 },
+    { i: 67174458, a: 10 }
+  ]);
+
+  const fromSplit = parseGiftItemsCell('', {
+    '物品1id': '68550658_4',
+    '物品1数量': '1',
+    '物品2id': '67240183_1',
+    '物品2数量': '1500'
+  });
+  assert.deepEqual(fromSplit.errors, []);
+  assert.deepEqual(fromSplit.items, [
+    { i: '68550658_4', a: 1 },
+    { i: '67240183_1', a: 1500 }
+  ]);
+
+  const validItemIds = new Set(['67174458', '67174411', '68550658_4', '67240183_1']);
+  const parsed = parseGiftPackageRows(
+    [
+      {
+        '礼包代码*': 'WEEKLY_01',
+        '礼包名称*': '每周限购礼包1',
+        '分类*': '限时',
+        '平台币价格': 1980,
+        '现金价格(档位门槛)': 198,
+        '礼包物品*': '67174458*300000;67174411*1000000;68550658_4*1;67240183_1*1500'
+      },
+      {
+        '礼包代码*': 'WEEKLY_02',
+        '礼包名称*': '不存在的下划线物品',
+        '分类*': '限时',
+        '平台币价格': 1980,
+        '现金价格(档位门槛)': 198,
+        '礼包物品*': '99999999_9*1'
+      }
+    ],
+    { validItemIds }
+  );
+  assert.equal(parsed.validCount, 1);
+  assert.equal(parsed.errorCount, 1);
+  assert.deepEqual(parsed.rows[0].errors, []);
+  assert.ok(parsed.rows[1].errors.some(e => e.includes('99999999_9')));
+
+  const { templateSheetRows } = buildTemplateWorkbookData(['67174458', '68550658_4']);
+  assert.equal(templateSheetRows[1][5], '67174458*10;68550658_4*5');
+
+  const batchApiSource = fs.readFileSync(
+    path.join(repoRoot, 'apps/op-admin/server/api/admin/gift-packages/batch.ts'),
+    'utf8'
+  );
+  assert.ok(batchApiSource.includes('normalizeGiftItemId'));
+  assert.doesNotMatch(batchApiSource, /\{\s*i:\s*Number\(it\?\.i\)/);
 });

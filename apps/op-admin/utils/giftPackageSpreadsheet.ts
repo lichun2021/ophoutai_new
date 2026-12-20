@@ -1,6 +1,40 @@
+export type GiftItemId = number | string;
+
 export interface GiftItemEntry {
-  i: number;
+  i: GiftItemId;
   a: number;
+}
+
+const PURE_DIGITS_RE = /^\d+$/;
+const UNDERSCORE_ITEM_ID_RE = /^\d+_\d+$/;
+
+/**
+ * 规范化物品 ID：
+ * - 纯正整数返回 number（如 67174458）
+ * - 带下划线的 gid_level 格式保留 string（如 "68550658_4"、"67240183_1"）
+ * - 其余格式返回 null
+ */
+export function normalizeGiftItemId(raw: unknown): GiftItemId | null {
+  if (typeof raw === 'number') {
+    return Number.isSafeInteger(raw) && raw > 0 ? raw : null;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (PURE_DIGITS_RE.test(trimmed)) {
+      const num = Number(trimmed);
+      return Number.isSafeInteger(num) && num > 0 ? num : null;
+    }
+    if (UNDERSCORE_ITEM_ID_RE.test(trimmed)) {
+      const [gid] = trimmed.split('_');
+      return Number(gid) > 0 ? trimmed : null;
+    }
+  }
+  return null;
+}
+
+export function isValidGiftItemId(raw: unknown): raw is GiftItemId {
+  return normalizeGiftItemId(raw) !== null;
 }
 
 export interface NormalizedGiftPackageInput {
@@ -255,9 +289,9 @@ export function parseGiftItemsCell(
 
   if (Array.isArray(rawValue)) {
     rawValue.forEach((entry, idx) => {
-      const id = Number(entry?.i ?? entry?.id ?? entry?.ItemId);
+      const id = normalizeGiftItemId(entry?.i ?? entry?.id ?? entry?.ItemId);
       const qty = Number(entry?.a ?? entry?.num ?? entry?.ItemNum);
-      if (!Number.isInteger(id) || id <= 0 || !Number.isInteger(qty) || qty <= 0) {
+      if (id === null || !Number.isInteger(qty) || qty <= 0) {
         errors.push(`第${idx + 1}个物品格式无效`);
       } else {
         items.push({ i: id, a: qty });
@@ -273,9 +307,9 @@ export function parseGiftItemsCell(
             errors.push('礼包物品JSON必须为数组');
           } else {
             parsed.forEach((entry, idx) => {
-              const id = Number(entry?.i ?? entry?.id ?? entry?.ItemId);
+              const id = normalizeGiftItemId(entry?.i ?? entry?.id ?? entry?.ItemId);
               const qty = Number(entry?.a ?? entry?.num ?? entry?.ItemNum);
-              if (!Number.isInteger(id) || id <= 0 || !Number.isInteger(qty) || qty <= 0) {
+              if (id === null || !Number.isInteger(qty) || qty <= 0) {
                 errors.push(`第${idx + 1}个物品格式无效`);
               } else {
                 items.push({ i: id, a: qty });
@@ -291,15 +325,15 @@ export function parseGiftItemsCell(
           .map(t => t.trim())
           .filter(Boolean);
         tokens.forEach((token, idx) => {
-          const match = token.match(/^(\d+)\s*[*×xX:：]\s*(\d+)$/);
+          const match = token.match(/^(\d+(?:_\d+)?)\s*[*×xX:：]\s*(\d+)$/);
           if (!match) {
             errors.push(`第${idx + 1}项物品“${token}”格式错误，请使用“物品ID*数量”`);
             return;
           }
-          const id = Number(match[1]);
+          const id = normalizeGiftItemId(match[1]);
           const qty = Number(match[2]);
-          if (!Number.isInteger(id) || id <= 0 || !Number.isInteger(qty) || qty <= 0) {
-            errors.push(`第${idx + 1}项物品“${token}”的ID和数量必须为正整数`);
+          if (id === null || !Number.isInteger(qty) || qty <= 0) {
+            errors.push(`第${idx + 1}项物品“${token}”的ID无效或数量非正整数`);
             return;
           }
           items.push({ i: id, a: qty });
@@ -313,9 +347,9 @@ export function parseGiftItemsCell(
         const hasId = rawId !== undefined && rawId !== null && String(rawId).trim() !== '';
         const hasQty = rawQty !== undefined && rawQty !== null && String(rawQty).trim() !== '';
         if (!hasId && !hasQty) continue;
-        const id = Number(String(rawId ?? '').trim());
+        const id = normalizeGiftItemId(typeof rawId === 'number' ? rawId : String(rawId ?? '').trim());
         const qty = Number(String(rawQty ?? '').trim());
-        if (!Number.isInteger(id) || id <= 0 || !Number.isInteger(qty) || qty <= 0) {
+        if (id === null || !Number.isInteger(qty) || qty <= 0) {
           errors.push(`物品${idx}的ID或数量无效`);
         } else {
           items.push({ i: id, a: qty });
@@ -396,10 +430,11 @@ export function validateSingleGiftPackageInput(
       errors.push('礼包最多只能包含10个物品');
     }
     pkg.gift_items.forEach((item, idx) => {
-      if (!Number.isInteger(item.i) || item.i <= 0) {
+      const normalizedId = normalizeGiftItemId(item.i);
+      if (normalizedId === null) {
         errors.push(`第${idx + 1}个物品ID无效`);
-      } else if (options?.validItemIds && options.validItemIds.size > 0 && !options.validItemIds.has(String(item.i))) {
-        errors.push(`物品ID(${item.i})在物品配置中不存在`);
+      } else if (options?.validItemIds && options.validItemIds.size > 0 && !options.validItemIds.has(String(normalizedId))) {
+        errors.push(`物品ID(${normalizedId})在物品配置中不存在`);
       }
       if (!Number.isInteger(item.a) || item.a <= 0) {
         errors.push(`第${idx + 1}个物品数量必须为正整数`);
@@ -525,9 +560,9 @@ export function parseGiftPackageRows(
 }
 
 export function buildTemplateWorkbookData(sampleItemIds?: Array<number | string>) {
-  const firstId = Number(sampleItemIds?.[0]) > 0 ? Number(sampleItemIds?.[0]) : 10001;
-  const secondId = Number(sampleItemIds?.[1]) > 0 ? Number(sampleItemIds?.[1]) : firstId;
-  const sampleItems = firstId === secondId ? `${firstId}*10` : `${firstId}*10;${secondId}*5`;
+  const firstId = normalizeGiftItemId(sampleItemIds?.[0]) ?? 10001;
+  const secondId = normalizeGiftItemId(sampleItemIds?.[1]) ?? firstId;
+  const sampleItems = String(firstId) === String(secondId) ? `${firstId}*10` : `${firstId}*10;${secondId}*5`;
 
   const templateSheetRows = [
     [...TEMPLATE_HEADERS],
@@ -580,7 +615,7 @@ export function buildTemplateWorkbookData(sampleItemIds?: Array<number | string>
     ],
     ['平台币价格', '非福利类必填', '普通商城礼包必填且>0；分类为“今天充值奖励”时可填0'],
     ['现金价格(档位门槛)', '今天充值奖励必填', '分类为“今天充值奖励”时表示档位门槛（单位：元，按账号今日实际现金消费总额达标领取），例如填500表示今日现金满500元可领'],
-    ['礼包物品*', '必填', '格式为 物品ID*数量，多个物品用英文分号 ; 分隔，例如 10001*10;10002*5（每个礼包1~10个物品，ID须存在于“物品配置”）'],
+    ['礼包物品*', '必填', '格式为 物品ID*数量（支持纯数字或带下划线ID，如 67174458*10;68550658_4*1），多个物品用英文分号 ; 分隔（每个礼包1~10个物品，ID须存在于“物品配置”）'],
     ['描述', '选填', '礼包简介'],
     ['排序权重', '选填', '数字越大越靠前，默认0'],
     ['是否启用', '选填', '填 是/否（或 1/0），默认 是'],

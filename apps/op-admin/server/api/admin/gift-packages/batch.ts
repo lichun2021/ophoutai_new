@@ -4,6 +4,7 @@ import { pool, sql } from '../../../db';
 import { getItemConfig, validateGiftItems } from '../../../utils/itemConfig';
 import {
   VALID_GIFT_CATEGORIES,
+  normalizeGiftItemId,
   resolveCategoryValue,
   validateSingleGiftPackageInput,
   type NormalizedGiftPackageInput
@@ -68,7 +69,10 @@ export default defineEventHandler(async (event) => {
     const packageCode = String(raw?.package_code ?? '').trim();
     const resolvedCategory = resolveCategoryValue(raw?.category) || String(raw?.category ?? '').trim();
     const giftItems = Array.isArray(raw?.gift_items)
-      ? raw.gift_items.map((it: any) => ({ i: Number(it?.i), a: Number(it?.a) }))
+      ? raw.gift_items.map((it: any) => ({
+          i: normalizeGiftItemId(it?.i) ?? (typeof it?.i === 'string' ? it.i.trim() : Number(it?.i)),
+          a: Number(it?.a)
+        }))
       : [];
 
     const pkg: NormalizedGiftPackageInput = {

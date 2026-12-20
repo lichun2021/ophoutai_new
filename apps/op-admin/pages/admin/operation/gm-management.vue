@@ -69,6 +69,9 @@
         </div>
 
         <div class="ml-auto flex items-center gap-2">
+          <UButton size="xs" color="emerald" variant="solid" icon="i-heroicons-table-cells" @click="showExcelRewardModal = true">
+            表格批量发奖励
+          </UButton>
           <UButton v-if="activeServer" size="xs" color="orange" variant="solid" icon="i-heroicons-globe-asia-australia" @click="openGlobalMail">
             全服发送物资
           </UButton>
@@ -484,6 +487,15 @@
       </UCard>
     </UModal>
 
+    <BatchRewardImportModal
+      v-model="showExcelRewardModal"
+      mode="wao"
+      :servers="excelRewardServers"
+      :default-server="activeServer?.server_id != null ? String(activeServer.server_id) : ''"
+      :items="allItems"
+      :auth-headers="authH()"
+    />
+
     <UNotifications />
   </div>
 </template>
@@ -502,6 +514,15 @@ const authH = () => ({ authorization: String(authStore.id || '') });
 const serverList    = ref([]);
 const serversLoading = ref(false);
 const activeServer  = ref(null); // null = 全部
+const showExcelRewardModal = ref(false);
+const excelRewardServers = computed(() =>
+  serverList.value.map(srv => ({
+    identifier: String(srv.server_id ?? srv.bname),
+    name: srv.name,
+    bname: srv.bname,
+    server_id: srv.server_id ?? null
+  }))
+);
 
 // 下拉选项：首项"全部" + 各区服
 const serverSelectOptions = computed(() => [

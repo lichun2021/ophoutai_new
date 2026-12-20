@@ -71,7 +71,7 @@ export interface SendItemMailParams {
   serialNo?: string;
   mailTitle: string;
   mailContent: string;
-  items: Array<{ itemId: number; itemCount: number }>;
+  items: Array<{ itemId: number | string; itemCount: number }>;
 }
 
 export interface SendTextMailParams {

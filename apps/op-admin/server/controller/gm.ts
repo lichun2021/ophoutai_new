@@ -8,6 +8,16 @@ import { listActive, getByIdentifier as getGameServerByIdentifier, getByWorldId 
 import { insertGmOperationLog } from '../model/gmOperationLogs';
 import { upsertMuteStatus, removeMuteStatus } from '../model/playerMuteStatus';
 import { gameDbSql, checkGameDatabase } from '../db/gameDb';
+import { sql } from '../db';
+import { getItemConfig } from '../utils/itemConfig';
+import {
+  BATCH_REWARD_SEND_CHUNK_SIZE,
+  MAX_BATCH_REWARD_ROWS,
+  normalizeBatchRewardItemId,
+  resolveServerFromOptionList,
+  type BatchRewardItem,
+  type BatchRewardServerOption
+} from '../../utils/batchRewardSpreadsheet';
 
 // 根据区服动态创建 GameServerClient（和支付一样，通过 server_id 查找 webhost）
 const createClientForServer = async (identifier: string): Promise<GameServerClient> => {
@@ -1363,5 +1373,371 @@ export const deletePlayer = async (evt: H3Event) => {
       success: false,
       message: error.message || '删除角色失败'
     };
+  }
+};
+
+// ==================== 表格批量导入发奖励 ====================
+
+interface ResolvedWaoRewardRow {
+  rowNumber: number;
+  valid: boolean;
+  errors: string[];
+  serverIdentifier: string;
+  serverName: string;
+  targetInput: string;
+  uuid: string;
+  playerName: string;
+  platform: Platform;
+  title: string;
+  content: string;
+  items: BatchRewardItem[];
+}
+
+const resolveWaoBatchRewardRows = async (rawRows: any[]): Promise<ResolvedWaoRewardRow[]> => {
+  const activeServers = await listActive();
+  const serverOptions: BatchRewardServerOption[] = activeServers
+    .filter(s => s && s.name && (s.server_id != null || s.bname))
+    .map(s => ({
+      identifier: String(s.server_id ?? s.bname),
+      name: s.name,
+      bname: s.bname,
+      server_id: s.server_id ?? null
+    }));
+
+  const itemConfig = getItemConfig();
+  const validItemIds = new Set<string>(Object.keys(itemConfig || {}));
+
+  const targetInputs = Array.from(
+    new Set(
+      rawRows
+        .map(r => String(r?.targetInput ?? r?.target ?? '').trim())
+        .filter(Boolean)
+    )
+  );
+
+  // 批量查 gamecharacters（兼容按 uuid 与按 subuser_id 查询）
+  const byUuid = new Map<string, any>();
+  const bySubuser = new Map<string, any[]>();
+  if (targetInputs.length > 0) {
+    const placeholders = targetInputs.map(() => '?').join(',');
+    const uuidRows = await sql({
+      query: `SELECT uuid, subuser_id, character_name, server_id FROM gamecharacters WHERE uuid IN (${placeholders})`,
+      values: targetInputs
+    }) as any[];
+    for (const r of uuidRows || []) {
+      if (r?.uuid) byUuid.set(String(r.uuid), r);
+    }
+
+    const numericTargets = targetInputs.filter(t => /^\d+$/.test(t));
+    if (numericTargets.length > 0) {
+      const subPh = numericTargets.map(() => '?').join(',');
+      const subRows = await sql({
+        query: `SELECT uuid, subuser_id, character_name, server_id FROM gamecharacters WHERE subuser_id IN (${subPh})`,
+        values: numericTargets
+      }) as any[];
+      for (const r of subRows || []) {
+        const key = String(r?.subuser_id ?? '');
+        if (!key) continue;
+        if (!bySubuser.has(key)) bySubuser.set(key, []);
+        bySubuser.get(key)!.push(r);
+      }
+    }
+  }
+
+  return rawRows.map((raw, idx) => {
+    const rowNumber = Number(raw?.rowNumber) || idx + 2;
+    const serverRaw = String(raw?.serverIdentifier || raw?.serverRaw || raw?.server || '').trim();
+    const targetInput = String(raw?.targetInput ?? raw?.target ?? '').trim();
+    const title = String(raw?.title ?? '').trim();
+    const content = String(raw?.content ?? '').trim();
+    const platform = parsePlatform(raw?.platform);
+    const errors: string[] = [];
+
+    // 1. 区服
+    const srvMatch = resolveServerFromOptionList(serverRaw, serverOptions);
+    if (srvMatch.error || !srvMatch.server) {
+      errors.push(srvMatch.error || `区服“${serverRaw}”无效`);
+    }
+    const serverIdentifier = srvMatch.server?.identifier || '';
+    const serverName = srvMatch.server?.name || serverRaw || '-';
+    const targetServerId = srvMatch.server?.server_id != null ? String(srvMatch.server.server_id) : '';
+
+    // 2. 角色解析与区服核对
+    let uuid = '';
+    let playerName = '';
+    if (!targetInput) {
+      errors.push('缺少角色UUID或小号ID');
+    } else if (byUuid.has(targetInput)) {
+      const gc = byUuid.get(targetInput);
+      uuid = String(gc.uuid);
+      playerName = String(gc.character_name || '');
+      if (targetServerId && gc.server_id != null && String(gc.server_id) !== targetServerId) {
+        errors.push(`角色(${playerName || uuid})实际所在区服为 ${gc.server_id}，与表格区服(${targetServerId})不一致`);
+      }
+    } else if (bySubuser.has(targetInput)) {
+      const candidates = bySubuser.get(targetInput) || [];
+      const matched = targetServerId
+        ? candidates.filter(c => String(c.server_id ?? '') === targetServerId)
+        : candidates;
+      if (matched.length === 1) {
+        uuid = String(matched[0].uuid);
+        playerName = String(matched[0].character_name || '');
+      } else if (matched.length > 1) {
+        errors.push(`小号ID(${targetInput})在当前区服存在 ${matched.length} 个角色，请填写精确的角色UUID`);
+      } else {
+        errors.push(`小号ID(${targetInput})在区服 ${serverName} 下未找到角色`);
+      }
+    } else {
+      errors.push(`未在角色库中找到“${targetInput}”，请核对角色UUID或小号ID`);
+    }
+
+    // 3. 邮件文案
+    if (!title || title.length > 200) errors.push('邮件标题须为 1–200 字');
+    if (!content || content.length > 5000) errors.push('邮件内容须为 1–5000 字');
+
+    // 4. 道具
+    const rawItems = Array.isArray(raw?.items) ? raw.items : [];
+    const items: BatchRewardItem[] = [];
+    const seen = new Set<string>();
+    if (rawItems.length === 0) {
+      errors.push('发放道具不能为空');
+    } else if (rawItems.length > 10) {
+      errors.push(`单封邮件最多 10 种道具（当前 ${rawItems.length} 种）`);
+    }
+    rawItems.forEach((it: any, iIdx: number) => {
+      const id = normalizeBatchRewardItemId(it?.i ?? it?.itemId ?? it?.ItemId, true);
+      const qty = Number(it?.a ?? it?.itemCount ?? it?.ItemNum);
+      if (id === null) {
+        errors.push(`第${iIdx + 1}个道具ID无效`);
+        return;
+      }
+      if (!Number.isSafeInteger(qty) || qty <= 0) {
+        errors.push(`道具(${id})数量须为正整数`);
+        return;
+      }
+      const key = String(id);
+      if (seen.has(key)) {
+        errors.push(`同一行存在重复道具ID(${key})，请合并后再上传`);
+        return;
+      }
+      seen.add(key);
+      if (validItemIds.size > 0 && !validItemIds.has(key)) {
+        errors.push(`道具ID(${key})在物品配置中不存在`);
+        return;
+      }
+      items.push({ i: id, a: qty });
+    });
+
+    return {
+      rowNumber,
+      valid: errors.length === 0,
+      errors: [...new Set(errors)],
+      serverIdentifier,
+      serverName,
+      targetInput,
+      uuid,
+      playerName,
+      platform,
+      title,
+      content,
+      items
+    };
+  });
+};
+
+// 表格批量发奖 - 预校验（只读，核验区服、角色存在性与道具配置）
+export const validateBatchRewards = async (evt: H3Event) => {
+  try {
+    await requireGMPermission(evt);
+    const body = await readBody(evt);
+    const rawRows = Array.isArray(body?.rows) ? body.rows : null;
+    if (!rawRows || rawRows.length === 0) {
+      return { success: false, message: '请至少提供 1 条待校验记录' };
+    }
+    if (rawRows.length > MAX_BATCH_REWARD_ROWS) {
+      return { success: false, message: `单次最多支持 ${MAX_BATCH_REWARD_ROWS} 行` };
+    }
+
+    const resolved = await resolveWaoBatchRewardRows(rawRows);
+    const validCount = resolved.filter(r => r.valid).length;
+    const errorCount = resolved.length - validCount;
+    const itemConfig = getItemConfig();
+    const itemNames: Record<string, string> = {};
+    for (const r of resolved) {
+      for (const it of r.items) {
+        const key = String(it.i);
+        if (itemConfig[key]) itemNames[key] = itemConfig[key];
+      }
+    }
+
+    return {
+      success: true,
+      data: {
+        total: resolved.length,
+        validCount,
+        errorCount,
+        itemNames,
+        rows: resolved.map(r => ({
+          rowNumber: r.rowNumber,
+          valid: r.valid,
+          errors: r.errors,
+          serverIdentifier: r.serverIdentifier,
+          serverName: r.serverName,
+          targetInput: r.targetInput,
+          resolvedTargetId: r.uuid,
+          resolvedPlayerName: r.playerName,
+          platform: r.platform
+        }))
+      }
+    };
+  } catch (error: any) {
+    console.error('[GM] 批量发奖预校验失败:', error);
+    return { success: false, message: error?.message || '批量发奖预校验失败' };
+  }
+};
+
+// 表格批量发奖 - 执行发放（每批最多 20 行，逐行按各自区服/角色/道具顺序发送并写操作日志）
+export const sendBatchRewards = async (evt: H3Event) => {
+  try {
+    const admin = await requireGMPermission(evt);
+    const body = await readBody(evt);
+    const rawRows = Array.isArray(body?.rows) ? body.rows : null;
+    if (!rawRows || rawRows.length === 0) {
+      return { success: false, message: '请至少提供 1 条发奖记录' };
+    }
+    if (rawRows.length > BATCH_REWARD_SEND_CHUNK_SIZE) {
+      return { success: false, message: `单批最多执行 ${BATCH_REWARD_SEND_CHUNK_SIZE} 条发奖` };
+    }
+
+    const resolvedRows = await resolveWaoBatchRewardRows(rawRows);
+    const clientCache = new Map<string, GameServerClient>();
+    const results: Array<{
+      rowNumber: number;
+      targetInput: string;
+      playerId: string;
+      playerName: string;
+      server: string;
+      success: boolean;
+      status: 'confirmed' | 'failed';
+      message: string;
+    }> = [];
+
+    for (let idx = 0; idx < resolvedRows.length; idx++) {
+      const row = resolvedRows[idx];
+      if (!row.valid) {
+        results.push({
+          rowNumber: row.rowNumber,
+          targetInput: row.targetInput,
+          playerId: row.uuid || row.targetInput,
+          playerName: row.playerName,
+          server: row.serverIdentifier,
+          success: false,
+          status: 'failed',
+          message: row.errors.join('；')
+        });
+        continue;
+      }
+
+      const serverId = String(row.serverIdentifier).replace('game_', '');
+      const requestPayload = {
+        openId: row.uuid,
+        serverId,
+        platform: row.platform,
+        roleId: row.uuid,
+        mailTitle: row.title,
+        mailContent: row.content,
+        items: row.items.map(it => ({
+          itemId: typeof it.i === 'string' && it.i.includes('_') ? it.i : Number(it.i),
+          itemCount: Number(it.a)
+        }))
+      };
+
+      try {
+        let client = clientCache.get(row.serverIdentifier);
+        if (!client) {
+          client = await createClientForServer(row.serverIdentifier);
+          clientCache.set(row.serverIdentifier, client);
+        }
+        await client.sendItemMail(requestPayload);
+
+        try {
+          await insertGmOperationLog({
+            op_type: 'send_items',
+            server: row.serverIdentifier,
+            player_id: row.uuid,
+            player_name: row.playerName || null,
+            open_id: row.uuid,
+            role_id: row.uuid,
+            platform: row.platform,
+            request_params: { ...requestPayload, batchExcel: true, rowNumber: row.rowNumber },
+            response_result: { message: 'ok' },
+            success: 1,
+            error_message: null,
+            admin_id: admin?.id ?? null,
+            admin_name: admin?.name ?? null
+          });
+        } catch (logErr) {
+          console.error('[GM] 批量表格发奖成功日志记录失败:', logErr);
+        }
+
+        results.push({
+          rowNumber: row.rowNumber,
+          targetInput: row.targetInput,
+          playerId: row.uuid,
+          playerName: row.playerName,
+          server: row.serverIdentifier,
+          success: true,
+          status: 'confirmed',
+          message: '发放成功'
+        });
+      } catch (err: any) {
+        const errMsg = err?.message || '发放失败';
+        try {
+          await insertGmOperationLog({
+            op_type: 'send_items',
+            server: row.serverIdentifier,
+            player_id: row.uuid,
+            player_name: row.playerName || null,
+            open_id: row.uuid,
+            role_id: row.uuid,
+            platform: row.platform,
+            request_params: { ...requestPayload, batchExcel: true, rowNumber: row.rowNumber },
+            response_result: null,
+            success: 0,
+            error_message: errMsg,
+            admin_id: admin?.id ?? null,
+            admin_name: admin?.name ?? null
+          });
+        } catch (logErr) {
+          console.error('[GM] 批量表格发奖失败日志记录失败:', logErr);
+        }
+
+        results.push({
+          rowNumber: row.rowNumber,
+          targetInput: row.targetInput,
+          playerId: row.uuid,
+          playerName: row.playerName,
+          server: row.serverIdentifier,
+          success: false,
+          status: 'failed',
+          message: errMsg
+        });
+      }
+
+      if (idx < resolvedRows.length - 1) {
+        await new Promise(r => setTimeout(r, 300));
+      }
+    }
+
+    const successCount = results.filter(r => r.success).length;
+    const failedCount = results.length - successCount;
+    return {
+      success: true,
+      summary: { total: results.length, success: successCount, failed: failedCount },
+      results
+    };
+  } catch (error: any) {
+    console.error('[GM] 表格批量发奖失败:', error);
+    return { success: false, message: error?.message || '表格批量发奖失败' };
   }
 };

@@ -1346,6 +1346,18 @@ router.post('/gm/send-mail', adminWrap(GMCtrl.sendMail, 'GM发送邮件'));
 router.post('/gm/send-mail-batch', adminWrap(GMCtrl.sendMailBatch, 'GM批量发送邮件'));
 
 /**
+ * 表格批量导入发奖励 - 预校验（核验区服、角色与道具）
+ * @route POST /api/gm/batch-reward/validate
+ */
+router.post('/gm/batch-reward/validate', adminWrap(GMCtrl.validateBatchRewards, 'GM表格批量发奖预校验'));
+
+/**
+ * 表格批量导入发奖励 - 执行发放
+ * @route POST /api/gm/batch-reward/send
+ */
+router.post('/gm/batch-reward/send', adminWrap(GMCtrl.sendBatchRewards, 'GM表格批量发奖执行'));
+
+/**
  * 检查目标puid
  * @route POST /api/gm/check-target-puid
  */

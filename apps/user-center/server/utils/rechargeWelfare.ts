@@ -1,5 +1,7 @@
+export type WelfareGiftItemId = number | string;
+
 export interface WelfareGiftItem {
-  i: number;
+  i: WelfareGiftItemId;
   a: number;
   name?: string;
 }
@@ -111,7 +113,7 @@ export function formatTierKey(tierAmount: number): string {
 
 export function parsePackageGiftItems(
   raw: any,
-  resolveItemName?: (itemId: number) => string
+  resolveItemName?: (itemId: WelfareGiftItemId) => string
 ): WelfareGiftItem[] {
   let arr: any[] = [];
   if (Array.isArray(raw)) {
@@ -127,9 +129,20 @@ export function parsePackageGiftItems(
 
   return arr
     .map(entry => {
-      const i = Number(entry?.i ?? entry?.id ?? entry?.ItemId ?? entry?.itemId);
+      const rawId = entry?.i ?? entry?.id ?? entry?.ItemId ?? entry?.itemId;
+      let i: WelfareGiftItemId | null = null;
+      if (typeof rawId === 'number' && Number.isSafeInteger(rawId) && rawId > 0) {
+        i = rawId;
+      } else if (typeof rawId === 'string') {
+        const trimmed = rawId.trim();
+        if (/^\d+$/.test(trimmed) && Number(trimmed) > 0) {
+          i = Number(trimmed);
+        } else if (/^\d+_\d+$/.test(trimmed) && Number(trimmed.split('_')[0]) > 0) {
+          i = trimmed;
+        }
+      }
       const a = Number(entry?.a ?? entry?.num ?? entry?.ItemNum ?? entry?.quantity);
-      if (!Number.isFinite(i) || i <= 0 || !Number.isFinite(a) || a <= 0) return null;
+      if (i === null || !Number.isFinite(a) || a <= 0) return null;
       const item: WelfareGiftItem = { i, a };
       if (resolveItemName) {
         item.name = resolveItemName(i);
@@ -143,7 +156,7 @@ export function buildWelfareTiers(
   packages: WelfarePackageRecord[],
   todaySpendRaw: number,
   claims: WelfareClaimRecord[],
-  resolveItemName?: (itemId: number) => string
+  resolveItemName?: (itemId: WelfareGiftItemId) => string
 ): BuildWelfareTiersResult {
   const todaySpend = Math.max(0, Math.round((Number(todaySpendRaw) || 0) * 100) / 100);
 

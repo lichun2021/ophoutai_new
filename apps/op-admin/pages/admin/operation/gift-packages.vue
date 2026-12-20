@@ -117,7 +117,7 @@
               <div>
                 <h4 class="text-sm font-semibold text-blue-900">第一步：下载表格模板并按说明填写</h4>
                 <p class="text-xs text-blue-700 mt-1">
-                  每行对应一个完整礼包（支持通用礼包、今天充值奖励等全部分类），物品格式如 <code class="px-1 py-0.5 bg-white rounded">10001*10;10002*5</code>。
+                  每行对应一个完整礼包（支持通用礼包、今天充值奖励等全部分类），物品格式如 <code class="px-1 py-0.5 bg-white rounded">67174458*10;68550658_4*1</code>（支持纯数字与带下划线 ID）。
                 </p>
               </div>
               <UButton color="blue" variant="solid" size="sm" @click="downloadImportTemplate">
