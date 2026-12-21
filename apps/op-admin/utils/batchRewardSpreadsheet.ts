@@ -1,5 +1,5 @@
-export type BatchRewardGameMode = 'wao' | 'main' | 'op';
-export type BatchRewardItemId = number | string;
+export type BatchRewardGameMode = 'main' | 'op';
+export type BatchRewardItemId = number;
 
 export interface BatchRewardItem {
   i: BatchRewardItemId;
@@ -48,7 +48,6 @@ export const MAX_BATCH_REWARD_ROWS = 200;
 export const BATCH_REWARD_SEND_CHUNK_SIZE = 20;
 
 const PURE_DIGITS_RE = /^\d+$/;
-const UNDERSCORE_ITEM_ID_RE = /^\d+_\d+$/;
 const SCIENTIFIC_NOTATION_RE = /^\d+(?:\.\d+)?[eE][+-]?\d+$/;
 const MAX_WUID = 9223372036854775807n;
 
@@ -115,10 +114,7 @@ const HEADER_FIELD_ALIASES: Record<string, string> = {
   'platform': 'platform'
 };
 
-export function normalizeBatchRewardItemId(
-  raw: unknown,
-  allowUnderscore: boolean
-): BatchRewardItemId | null {
+export function normalizeBatchRewardItemId(raw: unknown): BatchRewardItemId | null {
   if (typeof raw === 'number') {
     return Number.isSafeInteger(raw) && raw > 0 ? raw : null;
   }
@@ -128,10 +124,6 @@ export function normalizeBatchRewardItemId(
     if (PURE_DIGITS_RE.test(trimmed)) {
       const num = Number(trimmed);
       return Number.isSafeInteger(num) && num > 0 ? num : null;
-    }
-    if (allowUnderscore && UNDERSCORE_ITEM_ID_RE.test(trimmed)) {
-      const [gid] = trimmed.split('_');
-      return Number(gid) > 0 ? trimmed : null;
     }
   }
   return null;
@@ -243,25 +235,20 @@ export function resolveServerFromOptionList(
 export function parseRewardItemsCell(
   rawValue: any,
   options: {
-    allowUnderscore: boolean;
     maxItems: number;
     validItemIds?: Set<string>;
     normalizedRow?: Record<string, any>;
   }
 ): { items: BatchRewardItem[]; errors: string[] } {
-  const { allowUnderscore, maxItems, validItemIds, normalizedRow } = options;
+  const { maxItems, validItemIds, normalizedRow } = options;
   const errors: string[] = [];
   const items: BatchRewardItem[] = [];
 
   const pushEntry = (rawId: unknown, rawQty: unknown, label: string) => {
-    const id = normalizeBatchRewardItemId(rawId, allowUnderscore);
+    const id = normalizeBatchRewardItemId(rawId);
     const qty = Number(String(rawQty ?? '').trim());
     if (id === null) {
-      errors.push(
-        allowUnderscore
-          ? `${label}物品ID无效（支持纯数字或数字_数字格式）`
-          : `${label}物品ID无效（必须为正整数）`
-      );
+      errors.push(`${label}物品ID无效（必须为正整数）`);
       return;
     }
     if (!Number.isSafeInteger(qty) || qty <= 0) {
@@ -304,9 +291,7 @@ export function parseRewardItemsCell(
           .split(/[;；,，\r\n]+/)
           .map(t => t.trim())
           .filter(Boolean);
-        const tokenRe = allowUnderscore
-          ? /^(\d+(?:_\d+)?)\s*[*×xX:：]\s*(\d+)$/
-          : /^(\d+)\s*[*×xX:：]\s*(\d+)$/;
+        const tokenRe = /^(\d+)\s*[*×xX:：]\s*(\d+)$/;
         tokens.forEach((token, idx) => {
           const match = token.match(tokenRe);
           if (!match) {
@@ -382,7 +367,6 @@ export function parseBatchRewardRows(
     maxRows = MAX_BATCH_REWARD_ROWS
   } = options;
 
-  const allowUnderscore = mode === 'wao';
   const maxItems = mode === 'op' ? 6 : 10;
   const rows: ParsedBatchRewardRow[] = [];
   let totalDataRows = 0;
@@ -419,7 +403,7 @@ export function parseBatchRewardRows(
 
     // 2. 玩家标识校验
     if (!targetRaw) {
-      const fieldHint = mode === 'op' ? '角色WUID' : mode === 'wao' ? '角色UUID(或小号ID)' : '玩家ID(或OpenID)';
+      const fieldHint = mode === 'op' ? '角色WUID' : '玩家ID(或OpenID)';
       rowErrors.push(`缺少${fieldHint}`);
     } else if (SCIENTIFIC_NOTATION_RE.test(targetRaw)) {
       rowErrors.push(`玩家标识“${targetRaw}”被表格转成了科学计数法，请将该列设为文本格式后重新保存`);
@@ -431,7 +415,6 @@ export function parseBatchRewardRows(
 
     // 3. 道具解析
     const parsedItems = parseRewardItemsCell(normalized.items, {
-      allowUnderscore,
       maxItems,
       validItemIds,
       normalizedRow: normalized
@@ -491,14 +474,11 @@ export function buildBatchRewardTemplateWorkbookData(options: {
   sampleItemIds?: Array<number | string>;
 }) {
   const { mode, sampleServer, sampleItemIds } = options;
-  const allowUnderscore = mode === 'wao';
   const maxItems = mode === 'op' ? 6 : 10;
 
-  const firstId = normalizeBatchRewardItemId(sampleItemIds?.[0], allowUnderscore) ?? (mode === 'wao' ? 67174458 : 10001);
-  const secondId =
-    normalizeBatchRewardItemId(sampleItemIds?.[1], allowUnderscore) ??
-    (mode === 'wao' ? '68550658_4' : firstId);
-  const sampleItems1 = String(firstId) === String(secondId) ? `${firstId}*10` : `${firstId}*10;${secondId}*1`;
+  const firstId = normalizeBatchRewardItemId(sampleItemIds?.[0]) ?? 10001;
+  const secondId = normalizeBatchRewardItemId(sampleItemIds?.[1]) ?? firstId;
+  const sampleItems1 = firstId === secondId ? `${firstId}*10` : `${firstId}*10;${secondId}*1`;
   const sampleItems2 = `${firstId}*5`;
   const srvExample = sampleServer || (mode === 'main' ? 'game_1' : '1');
 
@@ -513,30 +493,10 @@ export function buildBatchRewardTemplateWorkbookData(options: {
       ['字段', '是否必填', '填写说明'],
       ['区服*', '必填（留空取当前区服）', '填写区服ID（server_id）或区服名称；若表格留空则默认使用页面当前选中的区服，支持同表跨服发放'],
       ['角色WUID*', '必填', '填写角色完整 WUID（请保持单元格为文本格式，防止长数字被 Excel 转为科学计数法）'],
-      ['发放道具*', '必填', `格式为 道具ID*数量，多种道具用英文分号 ; 分隔，例如 ${sampleItems1}。单封邮件最多 ${maxItems} 种道具，同一行不可重复道具ID；超过 ${maxItems} 种可给同一 WUID 拆成多行发送`],
+      ['发放道具*', '必填', `格式为 道具ID*数量（仅纯数字ID），多种道具用英文分号 ; 分隔，例如 ${sampleItems1}。单封邮件最多 ${maxItems} 种道具，同一行不可重复道具ID；超过 ${maxItems} 种可给同一 WUID 拆成多行发送`],
       ['邮件标题', '选填', '留空时自动使用弹窗中的“默认邮件标题”，最多200字'],
       ['邮件内容', '选填', '留空时自动使用弹窗中的“默认邮件内容”，最多5000字'],
       ['上传限制', '说明', `单次上传最多 ${MAX_BATCH_REWARD_ROWS} 行；上传后将自动校验每个区服与角色是否存在，确认无误后逐条顺序发放并记录操作日志`]
-    ];
-    return { templateSheetRows, guideSheetRows, textColumnIndexes: [0, 1] };
-  }
-
-  if (mode === 'wao') {
-    const headers = ['区服*', '角色UUID(或小号ID)*', '发放道具*', '邮件标题', '邮件内容', '平台'];
-    const templateSheetRows = [
-      headers,
-      [srvExample, '替换为角色UUID或小号ID', sampleItems1, '活动奖励发放', '亲爱的玩家，这是您的活动奖励，请查收！', 'android'],
-      [srvExample, '替换为第二个角色UUID', sampleItems2, '', '', '']
-    ];
-    const guideSheetRows = [
-      ['字段', '是否必填', '填写说明'],
-      ['区服*', '必填（留空取当前区服）', '填写区服ID（server_id）、bname 或区服名称；若表格留空则默认使用页面当前选中的区服，支持同表跨服发放'],
-      ['角色UUID(或小号ID)*', '必填', '优先填角色完整 UUID；也支持填小号ID（该区服下唯一角色时自动匹配）'],
-      ['发放道具*', '必填', `格式为 道具ID*数量，支持纯数字与带下划线ID（如 ${sampleItems1}），多种道具用英文分号 ; 分隔（每行1~${maxItems}种，不可重复，ID须存在于物品配置）`],
-      ['邮件标题', '选填', '留空时自动使用弹窗中的“默认邮件标题”'],
-      ['邮件内容', '选填', '留空时自动使用弹窗中的“默认邮件内容”'],
-      ['平台', '选填', '填 android 或 ios，留空默认使用弹窗选择的平台（默认 android）'],
-      ['上传限制', '说明', `单次上传最多 ${MAX_BATCH_REWARD_ROWS} 行；上传后自动核验角色存在性，全部校验通过后逐条发放并写入GM操作日志`]
     ];
     return { templateSheetRows, guideSheetRows, textColumnIndexes: [0, 1] };
   }
@@ -552,7 +512,7 @@ export function buildBatchRewardTemplateWorkbookData(options: {
     ['字段', '是否必填', '填写说明'],
     ['区服*', '必填（留空取当前区服）', '填写区服名、bname（如 game_1）或 server_id；若表格留空则默认使用页面当前选中的区服，支持同表跨服发放'],
     ['玩家ID(或OpenID)*', '必填', '填写游戏内玩家ID（player.id）或 OpenID，系统将自动反查角色名称与平台信息（请保持单元格为文本格式）'],
-    ['发放道具*', '必填', `格式为 道具ID*数量，多种道具用英文分号 ; 分隔，例如 ${sampleItems1}（每行1~${maxItems}种，不可重复，ID须存在于物品配置）`],
+    ['发放道具*', '必填', `格式为 道具ID*数量（仅纯数字ID），多种道具用英文分号 ; 分隔，例如 ${sampleItems1}（每行1~${maxItems}种，不可重复，ID须存在于物品配置）`],
     ['邮件标题', '选填', '留空时自动使用弹窗中的“默认邮件标题”'],
     ['邮件内容', '选填', '留空时自动使用弹窗中的“默认邮件内容”'],
     ['上传限制', '说明', `单次上传最多 ${MAX_BATCH_REWARD_ROWS} 行；上传后自动核验玩家信息，全部校验通过后逐条发放并写入GM操作日志`]
@@ -586,37 +546,20 @@ export function buildBatchRewardResultWorkbookData(
     ? rows.filter(r => r.sendStatus === 'failed' || r.sendStatus === 'unknown')
     : rows;
 
-  const targetColHeader =
-    mode === 'op' ? '角色WUID*' : mode === 'wao' ? '角色UUID(或小号ID)*' : '玩家ID(或OpenID)*';
+  const targetColHeader = mode === 'op' ? '角色WUID*' : '玩家ID(或OpenID)*';
 
   if (onlyFailed) {
     // 导出失败行保留模板列，修正后可直接重新上传补发
-    const headers =
-      mode === 'wao'
-        ? ['区服*', targetColHeader, '发放道具*', '邮件标题', '邮件内容', '平台', '原行号', '失败/未确认原因']
-        : ['区服*', targetColHeader, '发放道具*', '邮件标题', '邮件内容', '原行号', '失败/未确认原因'];
-    const dataRows = filtered.map(r =>
-      mode === 'wao'
-        ? [
-            r.serverIdentifier || r.serverName,
-            r.targetInput,
-            formatItemsToCellText(r.items),
-            r.title,
-            r.content,
-            r.platform || 'android',
-            r.rowNumber,
-            r.sendMessage || '发放失败'
-          ]
-        : [
-            r.serverIdentifier || r.serverName,
-            r.targetInput,
-            formatItemsToCellText(r.items),
-            r.title,
-            r.content,
-            r.rowNumber,
-            r.sendMessage || '发放失败'
-          ]
-    );
+    const headers = ['区服*', targetColHeader, '发放道具*', '邮件标题', '邮件内容', '原行号', '失败/未确认原因'];
+    const dataRows = filtered.map(r => [
+      r.serverIdentifier || r.serverName,
+      r.targetInput,
+      formatItemsToCellText(r.items),
+      r.title,
+      r.content,
+      r.rowNumber,
+      r.sendMessage || '发放失败'
+    ]);
     return [headers, ...dataRows];
   }
 

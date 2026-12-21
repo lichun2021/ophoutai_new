@@ -127,4 +127,29 @@ test('op GM endpoints use gmItemConfig, Inter protocol, and wire batch reward im
   assert.equal(gmCtrlSource.includes('getItemConfig'), false);
   assert.ok(gmPageSource.includes('BatchRewardImportModal'));
   assert.ok(gmPageSource.includes('表格批量发奖励'));
+
+  // op branch must strictly disallow underscore item IDs in code and parsing
+  const spreadsheetSrc = fs.readFileSync(
+    path.join(repoRoot, 'apps/op-admin/utils/batchRewardSpreadsheet.ts'),
+    'utf8'
+  );
+  assert.equal(spreadsheetSrc.includes('UNDERSCORE_ITEM_ID_RE'), false);
+  assert.equal(spreadsheetSrc.includes('allowUnderscore'), false);
+  const underscoreAttempt = parseBatchRewardRows(
+    [
+      {
+        '区服*': '1',
+        '角色WUID*': '14681531436',
+        '发放道具*': '68550658_4*1'
+      }
+    ],
+    {
+      mode: 'op',
+      servers: [{ identifier: '1', name: '内测1服', bname: 'game_1', server_id: 1 }],
+      defaultTitle: '默认标题',
+      defaultContent: '默认正文'
+    }
+  );
+  assert.equal(underscoreAttempt.errorCount, 1);
+  assert.equal(underscoreAttempt.validCount, 0);
 });

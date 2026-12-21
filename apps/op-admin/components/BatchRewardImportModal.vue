@@ -33,21 +33,12 @@
               默认区服：{{ defaultServerLabel }}
             </span>
           </div>
-          <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <UFormGroup label="默认邮件标题" class="md:col-span-2">
+          <div class="grid grid-cols-1 gap-3">
+            <UFormGroup label="默认邮件标题">
               <UInput
                 v-model="defaultTitle"
                 placeholder="例如：活动奖励发放"
                 :maxlength="200"
-                :disabled="sending"
-              />
-            </UFormGroup>
-            <UFormGroup v-if="mode === 'wao'" label="默认平台">
-              <USelectMenu
-                v-model="defaultPlatform"
-                :options="platformOptions"
-                value-attribute="value"
-                option-attribute="label"
                 :disabled="sending"
               />
             </UFormGroup>
@@ -342,20 +333,13 @@ const bannerError = ref('');
 
 const defaultTitle = ref('系统奖励发放');
 const defaultContent = ref('亲爱的玩家，这是为您发放的奖励，请前往邮箱查收！');
-const defaultPlatform = ref<'android' | 'ios'>('android');
-const platformOptions = [
-  { label: 'Android', value: 'android' },
-  { label: 'iOS', value: 'ios' }
-];
 
 const rows = ref<ModalRow[]>([]);
 const serverItemNames = ref<Record<string, string>>({});
 const progress = reactive({ total: 0, done: 0, success: 0, failed: 0, unknown: 0 });
 
 const maxItemsPerRow = computed(() => (props.mode === 'op' ? 6 : 10));
-const formatExampleText = computed(() =>
-  props.mode === 'wao' ? '67174458*100;68550658_4*1' : '10001*10;10002*5'
-);
+const formatExampleText = computed(() => '10001*10;10002*5');
 
 const defaultServerLabel = computed(() => {
   if (!props.defaultServer) return '未指定（请在表格“区服”列填写）';
@@ -464,12 +448,6 @@ const downloadTemplate = async () => {
     const XLSX = await import('xlsx');
     const sampleItemIds: Array<string | number> = [];
     if (props.items && props.items.length > 0) {
-      if (props.mode === 'wao') {
-        const plain = props.items.find(it => /^\d+$/.test(String(it.id)));
-        const underscore = props.items.find(it => /^\d+_\d+$/.test(String(it.id)));
-        if (plain) sampleItemIds.push(plain.id);
-        if (underscore) sampleItemIds.push(underscore.id);
-      }
       for (const it of props.items) {
         if (sampleItemIds.length >= 2) break;
         if (!sampleItemIds.includes(it.id)) sampleItemIds.push(it.id);
@@ -567,7 +545,6 @@ const handleFileChange = async (event: Event) => {
       defaultServerIdentifier: props.defaultServer,
       defaultTitle: defaultTitle.value,
       defaultContent: defaultContent.value,
-      defaultPlatform: defaultPlatform.value,
       validItemIds
     });
 

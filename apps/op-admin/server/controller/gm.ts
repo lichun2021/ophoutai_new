@@ -393,7 +393,7 @@ async function resolveOpBatchRewardRows(rawRows: any[]): Promise<ResolvedOpRewar
       errors.push(`单封邮件最多包含 6 组附件（当前 ${rawItems.length} 组，请拆分为多行）`);
     }
     rawItems.forEach((it: any, iIdx: number) => {
-      const id = normalizeBatchRewardItemId(it?.i ?? it?.itemId ?? it?.ItemId, false);
+      const id = normalizeBatchRewardItemId(it?.i ?? it?.itemId ?? it?.ItemId);
       const qty = Number(it?.a ?? it?.itemCount ?? it?.ItemNum);
       if (id === null || typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0) {
         errors.push(`第${iIdx + 1}个物品 ID 须为正安全整数`);
