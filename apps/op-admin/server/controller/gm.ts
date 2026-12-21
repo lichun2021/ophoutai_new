@@ -1258,7 +1258,7 @@ const resolveMainBatchRewardRows = async (rawRows: any[]): Promise<ResolvedMainR
       errors.push(`单封邮件最多 10 种道具（当前 ${rawItems.length} 种）`);
     }
     rawItems.forEach((it: any, iIdx: number) => {
-      const id = normalizeBatchRewardItemId(it?.i ?? it?.itemId ?? it?.ItemId, false);
+      const id = normalizeBatchRewardItemId(it?.i ?? it?.itemId ?? it?.ItemId);
       const qty = Number(it?.a ?? it?.itemCount ?? it?.ItemNum);
       if (id === null) {
         errors.push(`第${iIdx + 1}个道具ID无效`);

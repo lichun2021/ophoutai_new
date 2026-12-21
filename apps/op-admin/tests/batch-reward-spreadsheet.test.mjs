@@ -61,13 +61,18 @@ test('main mode parses multi-player cross-server rewards with numeric item IDs a
   assert.equal(parsed.rows[1].data.title, '默认奖励标题');
   assert.ok(parsed.rows[2].errors.some(e => e.includes('重复道具ID')));
 
-  // Main rejects underscore item IDs
+  // Main strictly rejects underscore item IDs
   const underscore = parseRewardItemsCell('68550658_4*1', {
-    allowUnderscore: false,
     maxItems: 10,
     validItemIds
   });
   assert.ok(underscore.errors.length > 0);
+  const spreadsheetSrc = fs.readFileSync(
+    path.join(repoRoot, 'apps/op-admin/utils/batchRewardSpreadsheet.ts'),
+    'utf8'
+  );
+  assert.equal(spreadsheetSrc.includes('UNDERSCORE_ITEM_ID_RE'), false);
+  assert.equal(spreadsheetSrc.includes('allowUnderscore'), false);
 });
 
 test('main mode template and failed-row export preserve template columns', () => {
