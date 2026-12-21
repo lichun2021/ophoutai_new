@@ -26,6 +26,18 @@ export type ModerationState = {
   mute: ModerationRestriction | null;
   disconnect?: 'confirmed' | 'not_online' | 'unconfirmed';
 };
+export type GmWorldOnlineStat = {
+  worldId: number;
+  online: number;
+  register: number;
+};
+export type GmOnlineStatsResult = {
+  worlds: GmWorldOnlineStat[];
+  totalOnline: number;
+  totalRegister: number;
+  queriedGameNodes: number;
+  failedGameNodes: number;
+};
 
 const MAX_WUID = 9223372036854775807n;
 export const MAIL_RESULT_UNKNOWN = '发送结果未确认，请先核对游戏内邮件记录，勿直接重试';
@@ -147,6 +159,47 @@ export class GmInterClient {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  async getOnlineStats(worldIds?: number[]): Promise<GmOnlineStatsResult> {
+    const params: Record<string, string> = {};
+    if (Array.isArray(worldIds) && worldIds.length > 0) {
+      const normalized = Array.from(new Set(worldIds.map(normalizeWorldId)));
+      params.w_ids = normalized.join(',');
+    }
+    const result = await this.call('/v2/Inter/World/online_stats', params);
+    if (!Array.isArray(result.worlds)) {
+      throw new Error('游戏服返回的在线统计格式异常');
+    }
+    const worlds: GmWorldOnlineStat[] = result.worlds.map((entry: any) => {
+      if (!entry || typeof entry !== 'object') {
+        throw new Error('游戏服返回的区服在线数据无效');
+      }
+      const worldId = normalizeWorldId(entry.worldId);
+      const online = Number(entry.online);
+      const register = Number(entry.register);
+      if (!Number.isSafeInteger(online) || online < 0 || !Number.isSafeInteger(register) || register < 0) {
+        throw new Error('游戏服返回的在线或注册人数无效');
+      }
+      return { worldId, online, register };
+    });
+    const queriedGameNodes = Number(result.queriedGameNodes ?? 0);
+    const failedGameNodes = Number(result.failedGameNodes ?? 0);
+    if (
+      !Number.isSafeInteger(queriedGameNodes) || queriedGameNodes < 0 ||
+      !Number.isSafeInteger(failedGameNodes) || failedGameNodes < 0
+    ) {
+      throw new Error('游戏服返回的节点健康状态无效');
+    }
+    const totalOnline = worlds.reduce((sum, w) => sum + w.online, 0);
+    const totalRegister = worlds.reduce((sum, w) => sum + w.register, 0);
+    return {
+      worlds,
+      totalOnline,
+      totalRegister,
+      queriedGameNodes,
+      failedGameNodes,
+    };
   }
 
   async getPlayer(worldId: number, wuid: string): Promise<GmPlayer | null> {

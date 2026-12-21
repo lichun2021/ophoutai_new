@@ -2,6 +2,7 @@
 import { sql } from '../db';
 import * as PaymentModel from '../model/payment';
 import * as GameServersModel from '../model/gameServers';
+import { queryOpOnlineStats } from '../utils/opOnlineStats';
 
 // 获取今天的日期范围（中国时区）
 const getTodayRange = () => {
@@ -174,108 +175,17 @@ export const getTodayRechargeDetails = async () => {
 };
 
 /**
- * 获取在线用户统计（从游戏服查询）
+ * 获取在线用户统计（通过 OP 游戏服 Inter 接口查询）
  */
 export const getOnlineStats = async () => {
     try {
         // 获取所有启用的游戏服，count_online=0 的服不统计
         const servers = (await GameServersModel.listActive()).filter(s => (s as any).count_online !== 0);
-        
-        if (servers.length === 0) {
-            return {
-                totalOnline: 0,
-                totalRegister: 0,
-                servers: [],
-                error: '没有启用的游戏服'
-            };
+        const summary = await queryOpOnlineStats(servers);
+        if (summary.warning) {
+            console.warn(`[Bot在线查询] 部分游戏节点异常: ${summary.warning}`);
         }
-
-        const now = new Date();
-        const pad = (n: number) => (n < 10 ? '0' + n : '' + n);
-        const sendTime = `${pad(now.getSeconds())}`;
-
-        // 并行查询所有游戏服的在线数据
-        const results = await Promise.allSettled(
-            servers.map(async (server) => {
-                const worldId = ((server as any).server_id ?? GameServersModel.extractWorldIdFromBName(server.bname || '')) || server.id || 1;
-                const areaId = Number(worldId);
-                const partition = 10000 + Number(worldId);
-                const url = `${(server.webhost || '').replace(/\/$/, '')}/script/idip/4295`;
-
-                try {
-                    console.log(`[Bot在线查询] ${server.name} - 请求在线数据`);
-                    
-                    const res = await fetch(url, {
-                        redirect: 'error',
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            head: {
-                                Cmdid: 10282085,
-                                Seqid: 1,
-                                ServiceName: 'idip',
-                                SendTime: sendTime,
-                                PlatId: 1, // 不区分平台，返回总在线数
-                                AreaId: areaId,
-                                Partition: partition
-                            },
-                            body: {}
-                        }),
-                        signal: AbortSignal.timeout ? AbortSignal.timeout(3000) : undefined
-                    });
-
-                    const json = await res.json().catch(() => ({}));
-                    const body: any = (json && json.body) || {};
-
-                    const registerNum = Number(body.RegisterNum || 0);
-                    const onlineNum = Number(body.OnlineNum || 0);
-                    const onlineIOS = Number(body.IosOnlineNum || 0);
-                    const onlineAndroid = Number(body.AndroidOnlineNum || 0);
-
-                    console.log(`[Bot在线查询] ${server.name} - 在线: ${onlineNum}, 注册: ${registerNum}`);
-
-                    return {
-                        id: server.id,
-                        name: server.name,
-                        register: registerNum,
-                        online: onlineNum,
-                        onlineAndroid: onlineAndroid,
-                        onlineIOS: onlineIOS
-                    };
-                } catch (err: any) {
-                    console.error(`[Bot在线查询] ${server.name} - 失败:`, err.message);
-                    return {
-                        id: server.id,
-                        name: server.name,
-                        register: 0,
-                        online: 0,
-                        onlineAndroid: 0,
-                        onlineIOS: 0,
-                        error: err.message
-                    };
-                }
-            })
-        );
-
-        // 统计总在线数和注册数
-        let totalOnline = 0;
-        let totalRegister = 0;
-        const serverStats: any[] = [];
-
-        results.forEach((result) => {
-            if (result.status === 'fulfilled' && result.value) {
-                const data = result.value;
-                totalOnline += data.online;
-                totalRegister += data.register;
-                serverStats.push(data);
-            }
-        });
-
-        return {
-            totalOnline,
-            totalRegister,
-            servers: serverStats
-        };
+        return summary;
     } catch (error) {
         console.error('[Bot在线查询] 失败:', error);
         return {

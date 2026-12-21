@@ -78,3 +78,24 @@ test('OP Telegram bot wires full main feature parity (/stats, /recharge, /online
   assert.ok(coinsSrc.includes('bonus_tg_'));
   assert.ok(userSrc.includes('export const findExactAccountMatches'));
 });
+
+test('OP online stats (Telegram /online and /api/admin/server-status) use Inter protocol instead of legacy IDIP 4295', () => {
+  const tgServiceSrc = fs.readFileSync(
+    path.join(repoRoot, 'apps/op-admin/server/telegram/service.ts'),
+    'utf8'
+  );
+  const apiSrc = fs.readFileSync(
+    path.join(repoRoot, 'apps/op-admin/server/api/[...].ts'),
+    'utf8'
+  );
+  const onlineStatsSrc = fs.readFileSync(
+    path.join(repoRoot, 'apps/op-admin/server/utils/opOnlineStats.ts'),
+    'utf8'
+  );
+
+  assert.equal(tgServiceSrc.includes('/script/idip/4295'), false);
+  assert.equal(apiSrc.includes('/script/idip/4295'), false);
+  assert.ok(tgServiceSrc.includes('queryOpOnlineStats'));
+  assert.ok(apiSrc.includes('queryOpOnlineStats'));
+  assert.ok(onlineStatsSrc.includes('getOnlineStats'));
+});

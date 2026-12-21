@@ -293,3 +293,106 @@ test('GM Inter client prefers GM_INTER_BASE_URL over legacy mail bridge server.w
     await local.close();
   }
 });
+
+test('GmInterClient.getOnlineStats queries /v2/Inter/World/online_stats and validates world counts', async () => {
+  const mock = await interServer((reqPath, form) => {
+    assert.equal(reqPath, '/v2/Inter/World/online_stats');
+    assert.equal(form.code, SECRET);
+    assert.equal(form.w_ids, '1,2');
+    return {
+      code: 200,
+      result: {
+        worlds: [
+          { worldId: 1, online: 12, register: 340 },
+          { worldId: 2, online: 5, register: 88 },
+        ],
+        totalOnline: 17,
+        totalRegister: 428,
+        queriedGameNodes: 3,
+        failedGameNodes: 0,
+      },
+    };
+  });
+  try {
+    const stats = await mock.client.getOnlineStats([1, 2, 1]);
+    assert.equal(stats.totalOnline, 17);
+    assert.equal(stats.totalRegister, 428);
+    assert.equal(stats.queriedGameNodes, 3);
+    assert.equal(stats.failedGameNodes, 0);
+    assert.deepEqual(stats.worlds, [
+      { worldId: 1, online: 12, register: 340 },
+      { worldId: 2, online: 5, register: 88 },
+    ]);
+  } finally {
+    await close(mock.server);
+  }
+});
+
+test('queryOpOnlineStats batches worlds per Inter URL, surfaces partial warnings, and fails closed when all nodes fail', async () => {
+  const bundled = esbuild.buildSync({
+    entryPoints: [path.join(appRoot, 'server/utils/opOnlineStats.ts')],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    target: 'node20',
+    write: false,
+  }).outputFiles[0].text;
+  const { queryOpOnlineStats } = await import('data:text/javascript;base64,' + Buffer.from(bundled).toString('base64'));
+
+  const partialMock = await interServer((reqPath, form) => {
+    assert.equal(reqPath, '/v2/Inter/World/online_stats');
+    assert.equal(form.w_ids, '1,2');
+    return {
+      code: 200,
+      result: {
+        worlds: [
+          { worldId: 1, online: 7, register: 100 },
+          { worldId: 2, online: 3, register: 45 },
+        ],
+        totalOnline: 10,
+        totalRegister: 145,
+        queriedGameNodes: 3,
+        failedGameNodes: 1,
+      },
+    };
+  });
+  const allFailedMock = await interServer(() => ({
+    code: 200,
+    result: {
+      worlds: [{ worldId: 1, online: 0, register: 100 }],
+      totalOnline: 0,
+      totalRegister: 100,
+      queriedGameNodes: 3,
+      failedGameNodes: 3,
+    },
+  }));
+
+  try {
+    const servers = [
+      { id: 2, server_id: 1, name: '内测1服', bname: 'game_1', webhost: 'http://192.168.123.3:8888' },
+      { id: 3, server_id: 2, name: '内测2服', bname: 'game_2', webhost: 'http://192.168.123.3:8888' },
+    ];
+    const partial = await queryOpOnlineStats(servers, {
+      baseUrl: partialMock.url,
+      secret: SECRET,
+      timeoutMs: 3000,
+    });
+    assert.equal(partialMock.requests.length, 1);
+    assert.equal(partial.totalOnline, 10);
+    assert.equal(partial.totalRegister, 145);
+    assert.match(partial.warning || '', /1\/3/);
+    assert.equal(partial.servers[0].online, 7);
+    assert.equal(partial.servers[1].register, 45);
+
+    const failed = await queryOpOnlineStats([servers[0]], {
+      baseUrl: allFailedMock.url,
+      secret: SECRET,
+      timeoutMs: 3000,
+    });
+    assert.equal(failed.totalOnline, 0);
+    assert.equal(failed.servers[0].error, '游戏服在线节点暂不可用');
+  } finally {
+    await close(partialMock.server);
+    await close(allFailedMock.server);
+  }
+});

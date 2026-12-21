@@ -275,15 +275,18 @@ export const initBot = () => {
                 message += `【各服务器详情】\n`;
                 stats.servers.forEach((server: any) => {
                     if (server.error) {
-                        message += `${server.name}: 查询失败\n`;
+                        message += `${server.name}: 查询失败（${server.error}）\n`;
                     } else {
-                        message += `${server.name}: ${formatNumber(server.online)} 人`;
+                        message += `${server.name}: 在线 ${formatNumber(server.online)} 人 / 注册 ${formatNumber(server.register)} 人`;
                         if (server.onlineAndroid || server.onlineIOS) {
                             message += ` (安卓: ${server.onlineAndroid}, iOS: ${server.onlineIOS})`;
                         }
                         message += `\n`;
                     }
                 });
+            }
+            if ((stats as any).warning) {
+                message += `\n注意：${(stats as any).warning}\n`;
             }
             
             message += `\n更新时间：${new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}`;
