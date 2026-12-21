@@ -1,4 +1,5 @@
-import {sql} from '../db';
+import type { RowDataPacket } from 'mysql2/promise';
+import { pool, sql } from '../db';
 
 // 代理间平台币转账
 export type AdminPlatformCoinTransaction = {
@@ -407,4 +408,138 @@ export const allocatePlatformCoins = async (
         await sql({ query: 'ROLLBACK' });
         throw error;
     }
-}; 
+};
+
+export class PlayerCoinTransferError extends Error {
+    constructor(message: string, readonly statusCode = 400) { super(message); }
+}
+
+// PaymentRecords.amount 是 DECIMAL(10, 2)，代理余额、代理间流水是 DECIMAL(15, 2)。
+export const MAX_PLATFORM_COIN_GRANT = 99_999_999.99;
+const MAX_BALANCE_CENTS = 999_999_999_999_999;
+
+function balanceAfterGrant(balance: number, change: number) {
+    const cents = Math.round(balance * 100) + Math.round(change * 100);
+    if (!Number.isSafeInteger(cents) || cents < 0 || cents > MAX_BALANCE_CENTS) {
+        throw new PlayerCoinTransferError('余额不足或超出可用范围');
+    }
+    return cents / 100;
+}
+
+export type PlayerGrant = {
+    adminId: number;
+    userId: number;
+    account: string;
+    thirdpartyUid: string;
+    amount: number;
+    requestId: string;
+};
+
+// Telegram 机器人超管向玩家发放平台币（带管理员行锁与 transaction_id 幂等保护）
+export const grantToPlayerFromAdmin = async (grant: PlayerGrant) => {
+    if (!Number.isSafeInteger(grant.adminId) || grant.adminId <= 0) {
+        throw new PlayerCoinTransferError('后台管理员无效');
+    }
+    if (!Number.isSafeInteger(grant.userId) || grant.userId <= 0) {
+        throw new PlayerCoinTransferError('用户ID无效');
+    }
+    if (!Number.isFinite(grant.amount) || grant.amount <= 0 || grant.amount > MAX_PLATFORM_COIN_GRANT
+        || Number(grant.amount.toFixed(2)) !== grant.amount) {
+        throw new PlayerCoinTransferError('请输入有效的正数金额，最多两位小数');
+    }
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(grant.requestId)) {
+        throw new PlayerCoinTransferError('发放确认无效，请重新查询玩家');
+    }
+
+    const connection = await pool.getConnection();
+    try {
+        await connection.beginTransaction();
+
+        const [adminRows] = await connection.query<RowDataPacket[]>(
+            'SELECT id, name, level, is_active, channel_code, available_platform_coins FROM Admins WHERE id = ? FOR UPDATE',
+            [grant.adminId],
+        );
+        const admin = adminRows[0];
+        if (!admin || admin.level !== 0 || Number(admin.is_active) !== 1 || !admin.channel_code) {
+            throw new PlayerCoinTransferError('只有已启用的超级管理员可以操作平台币', 403);
+        }
+
+        const adminChannelCode: string = admin.channel_code;
+        const transactionId = `bonus_tg_${admin.id}_${grant.requestId.toLowerCase()}`;
+
+        // 相同管理员的确认请求由管理员余额行锁串行处理，流水唯一键跨进程保留结果。
+        const [receipts] = await connection.query<RowDataPacket[]>(
+            `SELECT user_id, ptb_change, payment_status, product_name, mch_order_id
+             FROM PaymentRecords WHERE transaction_id = ?`,
+            [transactionId],
+        );
+        const receipt = receipts[0];
+        if (receipt) {
+            if (Number(receipt.user_id) !== grant.userId || Number(receipt.ptb_change) !== grant.amount
+                || receipt.payment_status !== 3 || receipt.product_name !== '管理员发放'
+                || receipt.mch_order_id !== transactionId) {
+                throw new PlayerCoinTransferError('发放确认已用于其他请求，请重新查询玩家');
+            }
+            await connection.commit();
+            return { success: true as const, message: '已发放', replayed: true };
+        }
+
+        const [users] = await connection.query<RowDataPacket[]>(
+            `SELECT id, username, status, platform_coins, channel_code, game_code, thirdparty_uid
+             FROM Users WHERE id = ? FOR UPDATE`,
+            [grant.userId],
+        );
+        const user = users[0];
+        if (!user) throw new PlayerCoinTransferError('玩家不存在');
+        if ((user.username || user.thirdparty_uid) !== grant.account
+            || user.thirdparty_uid !== grant.thirdpartyUid) {
+            throw new PlayerCoinTransferError('玩家账号信息已变更，请重新查询');
+        }
+        if ((user.status ?? 0) !== 0) throw new PlayerCoinTransferError('该玩家账号已禁用');
+
+        const adminBalance = Number(admin.available_platform_coins) || 0;
+        const playerBalance = Number(user.platform_coins) || 0;
+        if (adminBalance < grant.amount) throw new PlayerCoinTransferError('代理余额不足');
+
+        const newAdminBalance = balanceAfterGrant(adminBalance, -grant.amount);
+        const newPlayerBalance = balanceAfterGrant(playerBalance, grant.amount);
+        await connection.execute('UPDATE Admins SET available_platform_coins = ? WHERE id = ?', [newAdminBalance, admin.id]);
+        await connection.execute('UPDATE Users SET platform_coins = ? WHERE id = ?', [newPlayerBalance, grant.userId]);
+
+        const remark = 'Telegram 机器人发放';
+        await connection.query(
+            `INSERT INTO AdminToPlayerPlatformCoinTransactions
+                   (admin_channel_code, admin_name, user_thirdparty_uid, user_channel_code, game_code,
+                    amount, admin_balance_before, admin_balance_after, player_balance_before, player_balance_after,
+                    remark, operator_channel_code)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+                adminChannelCode, admin.name, user.thirdparty_uid || '', user.channel_code || '', user.game_code || '',
+                grant.amount, adminBalance, newAdminBalance, playerBalance, newPlayerBalance,
+                remark, adminChannelCode
+            ],
+        );
+
+        await connection.query(
+            `INSERT INTO PaymentRecords
+                   (user_id, sub_user_id, transaction_id, wuid, payment_way, payment_id,
+                    world_id, product_name, product_des, ip, amount, mch_order_id, msg,
+                    server_url, device, channel_code, game_code, payment_status,
+                    ptb_before, ptb_change, ptb_after)
+                   VALUES (?, NULL, ?, '0', '平台币', 0, 1, '管理员发放', ?, '', ?, ?, ?, '', '', ?, ?, 3, ?, ?, ?)`,
+            [
+                grant.userId, transactionId, remark, grant.amount,
+                transactionId, `操作人:${adminChannelCode}`, user.channel_code || '',
+                user.game_code || '', playerBalance, grant.amount, newPlayerBalance,
+            ],
+        );
+
+        await connection.commit();
+        return { success: true as const, message: '发放成功', replayed: false };
+    } catch (error) {
+        await connection.rollback().catch(() => connection.destroy());
+        throw error;
+    } finally {
+        connection.release();
+    }
+};

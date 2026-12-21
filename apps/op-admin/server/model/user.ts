@@ -35,6 +35,27 @@ export const findByThirdpartyUid = async (thirdparty_uid: string) => {
     return result.length === 1 ? result[0] as User : null;
 };
 
+type ExactAccountMatch = {
+    id: number;
+    username: string | null;
+    thirdparty_uid: string;
+    channel_code: string | null;
+    game_code: string | null;
+    platform_coins: number | string | null;
+    status: number | null;
+};
+
+export const findExactAccountMatches = async (account: string): Promise<ExactAccountMatch[]> => {
+    const rows = await sql({
+        query: `SELECT id, username, thirdparty_uid, channel_code, game_code, platform_coins, status
+                FROM Users WHERE CAST(username AS BINARY) = CAST(? AS BINARY)
+                    OR CAST(thirdparty_uid AS BINARY) = CAST(? AS BINARY)
+                LIMIT 2`,
+        values: [account, account],
+    });
+    return rows as ExactAccountMatch[];
+};
+
 // 用户登录验证
 export const login = async (username: string, password: string) => {
     try {

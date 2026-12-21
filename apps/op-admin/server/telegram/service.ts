@@ -206,6 +206,7 @@ export const getOnlineStats = async () => {
                     console.log(`[Bot在线查询] ${server.name} - 请求在线数据`);
                     
                     const res = await fetch(url, {
+                        redirect: 'error',
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
