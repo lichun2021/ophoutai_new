@@ -1621,10 +1621,7 @@ async function copyDownloadUrl(url: string, key: string) {
   }
 }
 
-const clientEnv = computed(() => {
-  if (!process.client) return { isIos: false, isAndroid: false, isWeChatOrQQ: false };
-  return detectClientEnv(navigator.userAgent || '', navigator.maxTouchPoints || 0);
-});
+const clientEnv = ref({ isIos: false, isAndroid: false, isWeChatOrQQ: false });
 const safeAndroidDownloadUrl = computed(() => sanitizeDownloadUrl(gameInfo.android_download_url));
 const safeIosDownloadUrl = computed(() => sanitizeDownloadUrl(gameInfo.ios_download_url));
 const downloadFeedback = ref<{ tone: 'info' | 'warn'; text: string } | null>(null);
@@ -2071,6 +2068,18 @@ onMounted(async () => {
       urlParams.extra_params[key] = query[key];
     }
   });
+
+  // 在客户端挂载后检测设备环境，避免 SSR 水合不一致及桌面 Mac 误判为 iPadOS
+  if (process.client) {
+    const isCoarsePointer = typeof window.matchMedia === 'function'
+      ? window.matchMedia('(pointer: coarse)').matches
+      : false;
+    clientEnv.value = detectClientEnv(
+      navigator.userAgent || '',
+      navigator.maxTouchPoints || 0,
+      isCoarsePointer,
+    );
+  }
 
   // PC 端默认展开玩家服务中心，移动端默认折叠保持首屏与主链路紧凑
   if (process.client && window.innerWidth >= 960) {

@@ -64,12 +64,23 @@ export function isDirectDownloadUrl(url: string): boolean {
   return false;
 }
 
-export function detectClientEnv(userAgent: string, maxTouchPoints = 0): ClientEnvInfo {
+export function detectClientEnv(
+  userAgent: string,
+  maxTouchPoints = 0,
+  isCoarsePointer = false,
+): ClientEnvInfo {
   const ua = String(userAgent || '');
   const lower = ua.toLowerCase();
-  const isIos =
-    /iPhone|iPad|iPod/i.test(ua) ||
-    (maxTouchPoints > 1 && /Macintosh/i.test(ua));
+  const isExplicitIos = /iPhone|iPad|iPod/i.test(ua);
+  // 仅在“Macintosh + Safari（非桌面 Chrome/Edge/Firefox）+ 多点触控 + 触屏主指针”时才识别为 iPadOS 桌面模式
+  const isIpadDesktopMode =
+    !isExplicitIos &&
+    /Macintosh/i.test(ua) &&
+    /Safari\//i.test(ua) &&
+    !/Chrome|Chromium|Edg|Firefox|OPR/i.test(ua) &&
+    maxTouchPoints > 1 &&
+    isCoarsePointer;
+  const isIos = isExplicitIos || isIpadDesktopMode;
   const isAndroid = !isIos && /Android/i.test(ua);
   const isWeChat = lower.includes('micromessenger');
   const isMobileQQ =

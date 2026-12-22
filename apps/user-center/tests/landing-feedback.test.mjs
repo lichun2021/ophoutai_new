@@ -245,6 +245,39 @@ test('landingDownload helpers allow direct APK/PHP links and HTTPS itms-services
     { ...detectClientEnv('Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36') },
     { isIos: false, isAndroid: true, isWeChatOrQQ: false },
   );
+  // Desktop macOS Chrome (even with maxTouchPoints > 1) must NOT be misclassified as iOS
+  assert.deepEqual(
+    {
+      ...detectClientEnv(
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        5,
+        false,
+      ),
+    },
+    { isIos: false, isAndroid: false, isWeChatOrQQ: false },
+  );
+  // Desktop macOS Safari with fine pointer must NOT be misclassified as iOS
+  assert.deepEqual(
+    {
+      ...detectClientEnv(
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15',
+        5,
+        false,
+      ),
+    },
+    { isIos: false, isAndroid: false, isWeChatOrQQ: false },
+  );
+  // Real iPadOS Safari in desktop mode (coarse touch pointer + multi-touch + Safari without Chrome) IS iOS
+  assert.deepEqual(
+    {
+      ...detectClientEnv(
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15',
+        5,
+        true,
+      ),
+    },
+    { isIos: true, isAndroid: false, isWeChatOrQQ: false },
+  );
 
   // Confirm getLandingConfig preserves valid itms-services:// and rejects unsafe schemes
   const ctrl = loadLandingController({
