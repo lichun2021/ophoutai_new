@@ -4,6 +4,7 @@ import { sql } from '../db';
 import { verifyCaptcha } from '../utils/captcha';
 import { getRequestClientIp } from '../utils/requestIp';
 import { requireAuth } from '@quantum/shared/server/utils/jwt';
+import { sanitizeDownloadUrl } from '../../utils/landingDownload';
 
 export interface LandingBanner {
   image: string;
@@ -206,8 +207,8 @@ export const getLandingConfig = async (evt: H3Event) => {
         game_name: gameRow?.game_name || '启航',
         icon_url: gameRow?.icon_url || '/images/game-icon-op.png',
         supported_devices: gameRow?.supported_devices || 'All',
-        android_download_url: gameRow?.android_download_url || '',
-        ios_download_url: gameRow?.ios_download_url || '',
+        android_download_url: sanitizeDownloadUrl(gameRow?.android_download_url),
+        ios_download_url: sanitizeDownloadUrl(gameRow?.ios_download_url),
         description: gameRow?.description || '',
       },
       channel: channelInfo,

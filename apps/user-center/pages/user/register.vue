@@ -996,35 +996,46 @@
         </div>
 
         <p class="dialog-lead">
-          请选择您的设备系统下载配套客户端，安装后使用本页注册的账号密码即可直接登录游戏。
+          请选择您的设备系统直接下载或安装客户端，安装后使用本页注册的账号密码即可登录游戏。
         </p>
 
+        <div v-if="clientEnv.isWeChatOrQQ" class="dialog-tip dialog-tip-warn" role="status">
+          检测到当前在微信 / QQ 内置浏览器中打开，系统会拦截直接下载与安装。请点击右上角「⋯」选择在
+          <strong>{{ clientEnv.isIos ? 'Safari 浏览器' : '系统浏览器' }}</strong>中打开本页后再点下载。
+        </div>
+
         <div class="download-options">
-          <div class="download-row">
+          <div class="download-row" :class="{ 'download-row-recommended': clientEnv.isAndroid }">
             <div class="download-row-meta">
               <span class="dl-badge dl-badge-android" aria-hidden="true">APK</span>
               <div>
-                <p class="dl-title">Android 安卓版</p>
+                <p class="dl-title">
+                  Android 安卓版
+                  <span v-if="clientEnv.isAndroid" class="dl-rec-tag">当前设备</span>
+                </p>
                 <p class="dl-sub">
-                  {{ gameInfo.android_download_url ? '官方最新安卓安装包' : '暂未配置公开直链' }}
+                  {{
+                    safeAndroidDownloadUrl
+                      ? (isDirectDownloadUrl(safeAndroidDownloadUrl) ? '点击直接下载最新安卓 APK 安装包' : '官方最新安卓安装包')
+                      : '暂未配置公开直链'
+                  }}
                 </p>
               </div>
             </div>
             <div class="download-row-actions">
-              <a
-                v-if="gameInfo.android_download_url"
-                :href="gameInfo.android_download_url"
-                target="_blank"
-                rel="noopener noreferrer"
+              <button
+                v-if="safeAndroidDownloadUrl"
+                type="button"
                 class="btn-solid-orange btn-sm"
+                @click="triggerDownload('android')"
               >
                 立即下载
-              </a>
+              </button>
               <button
-                v-if="gameInfo.android_download_url"
+                v-if="safeAndroidDownloadUrl"
                 type="button"
                 class="btn-outline-sea btn-sm"
-                @click="copyDownloadUrl(gameInfo.android_download_url, 'android')"
+                @click="copyDownloadUrl(safeAndroidDownloadUrl, 'android')"
               >
                 {{ copiedDl === 'android' ? '已复制 ✓' : '复制' }}
               </button>
@@ -1039,31 +1050,37 @@
             </div>
           </div>
 
-          <div class="download-row">
+          <div class="download-row" :class="{ 'download-row-recommended': clientEnv.isIos }">
             <div class="download-row-meta">
               <span class="dl-badge dl-badge-ios" aria-hidden="true">iOS</span>
               <div>
-                <p class="dl-title">iOS 苹果版</p>
+                <p class="dl-title">
+                  iOS 苹果版
+                  <span v-if="clientEnv.isIos" class="dl-rec-tag">当前设备</span>
+                </p>
                 <p class="dl-sub">
-                  {{ gameInfo.ios_download_url ? '官方最新 iOS 安装入口' : '暂未配置公开直链' }}
+                  {{
+                    safeIosDownloadUrl
+                      ? (isIosManifestUrl(safeIosDownloadUrl) ? 'Safari 点击直接弹出系统安装，不跳转网页' : '官方最新 iOS 安装入口')
+                      : '暂未配置公开直链'
+                  }}
                 </p>
               </div>
             </div>
             <div class="download-row-actions">
-              <a
-                v-if="gameInfo.ios_download_url"
-                :href="gameInfo.ios_download_url"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="btn-solid-orange btn-sm"
-              >
-                立即下载
-              </a>
               <button
-                v-if="gameInfo.ios_download_url"
+                v-if="safeIosDownloadUrl"
+                type="button"
+                class="btn-solid-orange btn-sm"
+                @click="triggerDownload('ios')"
+              >
+                {{ isIosManifestUrl(safeIosDownloadUrl) ? '立即安装' : '立即下载' }}
+              </button>
+              <button
+                v-if="safeIosDownloadUrl"
                 type="button"
                 class="btn-outline-sea btn-sm"
-                @click="copyDownloadUrl(gameInfo.ios_download_url, 'ios')"
+                @click="copyDownloadUrl(safeIosDownloadUrl, 'ios')"
               >
                 {{ copiedDl === 'ios' ? '已复制 ✓' : '复制' }}
               </button>
@@ -1079,7 +1096,16 @@
           </div>
         </div>
 
-        <div v-if="!gameInfo.android_download_url && !gameInfo.ios_download_url" class="dialog-tip">
+        <div
+          v-if="downloadFeedback"
+          class="dialog-tip"
+          :class="{ 'dialog-tip-info': downloadFeedback.tone === 'info', 'dialog-tip-warn': downloadFeedback.tone === 'warn' }"
+          role="status"
+        >
+          {{ downloadFeedback.text }}
+        </div>
+
+        <div v-if="!safeAndroidDownloadUrl && !safeIosDownloadUrl" class="dialog-tip">
           提示：当前未在后台配置公开直链，点击上方「留言获取」即可快速联系官方客服获取最新安装包。
         </div>
       </div>
@@ -1223,6 +1249,12 @@
 import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '~/store/auth';
+import {
+  sanitizeDownloadUrl,
+  isIosManifestUrl,
+  isDirectDownloadUrl,
+  detectClientEnv,
+} from '~/utils/landingDownload';
 
 definePageMeta({
   layout: 'auth',
@@ -1512,6 +1544,7 @@ function handleDialogBackdropClick(e: MouseEvent, el: HTMLDialogElement | null) 
 }
 
 function openDownloadDialog() {
+  downloadFeedback.value = null;
   openDialog(downloadDialogRef.value);
 }
 
@@ -1586,6 +1619,59 @@ async function copyDownloadUrl(url: string, key: string) {
     copiedDl.value = key;
     setTimeout(() => { if (copiedDl.value === key) copiedDl.value = ''; }, 2000);
   }
+}
+
+const clientEnv = computed(() => {
+  if (!process.client) return { isIos: false, isAndroid: false, isWeChatOrQQ: false };
+  return detectClientEnv(navigator.userAgent || '', navigator.maxTouchPoints || 0);
+});
+const safeAndroidDownloadUrl = computed(() => sanitizeDownloadUrl(gameInfo.android_download_url));
+const safeIosDownloadUrl = computed(() => sanitizeDownloadUrl(gameInfo.ios_download_url));
+const downloadFeedback = ref<{ tone: 'info' | 'warn'; text: string } | null>(null);
+
+function triggerDownload(platform: 'android' | 'ios') {
+  if (!process.client) return;
+  const url = platform === 'android' ? safeAndroidDownloadUrl.value : safeIosDownloadUrl.value;
+  if (!url) return;
+
+  if (clientEnv.value.isWeChatOrQQ && isDirectDownloadUrl(url)) {
+    downloadFeedback.value = {
+      tone: 'warn',
+      text: clientEnv.value.isIos
+        ? '微信 / QQ 内无法直接发起 iOS 安装，请点击右上角「⋯」选择「在 Safari 中打开」后再点立即安装。'
+        : '微信 / QQ 内会拦截 APK 安装包下载，请点击右上角「⋯」选择「在浏览器中打开」后再点立即下载。',
+    };
+    return;
+  }
+
+  if (isIosManifestUrl(url)) {
+    if (!clientEnv.value.isIos) {
+      downloadFeedback.value = {
+        tone: 'warn',
+        text: 'iOS 直装链接仅支持在苹果手机 / iPad 的 Safari 浏览器中安装，请用苹果设备打开本页后点击「立即安装」。',
+      };
+      return;
+    }
+    downloadFeedback.value = {
+      tone: 'info',
+      text: '已唤起系统安装提示：请在弹窗中点击「安装」并返回桌面查看进度；首次打开若提示「未受信任的企业级开发者」，请前往 设置 → 通用 → VPN与设备管理 信任对应证书。',
+    };
+    // iOS itms-services:// 必须在当前窗口触发，不可使用 target="_blank"
+    window.location.assign(url);
+    return;
+  }
+
+  if (isDirectDownloadUrl(url)) {
+    downloadFeedback.value = {
+      tone: 'info',
+      text: '已开始下载安装包，请在浏览器下载列表中查看进度，下载完成后直接安装即可。',
+    };
+    // 直链文件响应不会离开当前页，避免产生多余空白标签页
+    window.location.assign(url);
+    return;
+  }
+
+  window.open(url, '_blank', 'noopener,noreferrer');
 }
 
 async function copyTicketNo() {
@@ -3789,9 +3875,15 @@ useHead(() => ({
   overflow: visible;
 }
 
+.native-dialog:modal {
+  overscroll-behavior: contain;
+}
+
 .native-dialog::backdrop {
   background: rgba(9, 30, 56, 0.56);
   backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
 }
 
 .dialog-panel {
@@ -3909,6 +4001,23 @@ useHead(() => ({
   flex-shrink: 0;
 }
 
+.download-row-recommended {
+  border-color: #f3a447;
+  background: #fff9f0;
+}
+
+.dl-rec-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #ffedd5;
+  color: #b45309;
+  font-size: 11px;
+  font-weight: 700;
+  vertical-align: middle;
+}
+
 .dialog-tip {
   margin-top: 12px;
   padding: 10px 12px;
@@ -3918,6 +4027,18 @@ useHead(() => ({
   font-size: 12.5px;
   color: #8a5308;
   line-height: 1.5;
+}
+
+.dialog-tip-info {
+  background: #eef7ff;
+  border-color: #bfdefa;
+  color: #0e4f7d;
+}
+
+.dialog-tip-warn {
+  background: #fff4e6;
+  border-color: #f5c28b;
+  color: #9a4706;
 }
 
 .dialog-cta-stack {

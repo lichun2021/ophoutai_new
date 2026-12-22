@@ -10,6 +10,37 @@ const require = createRequire(import.meta.url);
 const ts = require('typescript');
 const h3 = require('h3');
 
+const landingDownloadSource = ts.transpileModule(
+  await readFile(new URL('../utils/landingDownload.ts', import.meta.url), 'utf8'),
+  {
+    fileName: 'landingDownload.ts',
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      esModuleInterop: true,
+    },
+    reportDiagnostics: true,
+  },
+);
+assert.deepEqual(landingDownloadSource.diagnostics, []);
+
+function loadLandingDownloadUtils() {
+  const module = { exports: {} };
+  runInNewContext(
+    landingDownloadSource.outputText,
+    {
+      module,
+      exports: module.exports,
+      URL,
+      URLSearchParams,
+    },
+    { filename: 'user-center/landingDownload.ts' },
+  );
+  return module.exports;
+}
+
+const landingDownloadUtils = loadLandingDownloadUtils();
+
 const landingSource = ts.transpileModule(
   await readFile(new URL('../server/controller/landing.ts', import.meta.url), 'utf8'),
   {
@@ -67,6 +98,7 @@ function loadLandingController(overrides = {}) {
     '../utils/redis-cluster': {
       getRedisCluster: () => overrides.redis || { incr: async () => 1, expire: async () => 1 },
     },
+    '../../utils/landingDownload': landingDownloadUtils,
   };
 
   runInNewContext(
@@ -175,6 +207,69 @@ test('getLandingConfig reads Games download URLs, validates channel without leak
   assert.equal(res.data.landing.banners[1].image, 'https://cdn.example.com/b2.jpg');
   assert.equal(res.data.contact.kefu_line, 'https://kefu.example.com');
   assert.equal(res.data.benefits.ptb_exchange_rate, 10);
+});
+
+test('landingDownload helpers allow direct APK/PHP links and HTTPS itms-services manifests while blocking unsafe schemes', async () => {
+  const {
+    sanitizeDownloadUrl,
+    isIosManifestUrl,
+    isDirectDownloadUrl,
+    detectClientEnv,
+  } = landingDownloadUtils;
+
+  const iosOta = 'itms-services://?action=download-manifest&url=https://ios-az.yidi.im/data/qihang.plist';
+  const androidDirect = 'https://qhxs.yidi.im/d/qihang.php';
+
+  assert.equal(sanitizeDownloadUrl(iosOta), iosOta);
+  assert.equal(sanitizeDownloadUrl(androidDirect), androidDirect);
+  assert.equal(sanitizeDownloadUrl('javascript:alert(1)'), '');
+  assert.equal(sanitizeDownloadUrl('itms-services://?action=download-manifest&url=http://insecure.example/a.plist'), '');
+  assert.equal(sanitizeDownloadUrl('itms-services://?action=other&url=https://ios-az.yidi.im/a.plist'), '');
+
+  assert.equal(isIosManifestUrl(iosOta), true);
+  assert.equal(isIosManifestUrl(androidDirect), false);
+  assert.equal(isDirectDownloadUrl(iosOta), true);
+  assert.equal(isDirectDownloadUrl(androidDirect), true);
+  assert.equal(isDirectDownloadUrl('https://cdn.example.com/app.apk'), true);
+  assert.equal(isDirectDownloadUrl('https://qhxs.yidi.im/QHXS.html'), false);
+
+  assert.deepEqual(
+    { ...detectClientEnv('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1') },
+    { isIos: true, isAndroid: false, isWeChatOrQQ: false },
+  );
+  assert.deepEqual(
+    { ...detectClientEnv('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) MicroMessenger/8.0.50') },
+    { isIos: true, isAndroid: false, isWeChatOrQQ: true },
+  );
+  assert.deepEqual(
+    { ...detectClientEnv('Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36') },
+    { isIos: false, isAndroid: true, isWeChatOrQQ: false },
+  );
+
+  // Confirm getLandingConfig preserves valid itms-services:// and rejects unsafe schemes
+  const ctrl = loadLandingController({
+    sql: async ({ query }) => {
+      if (query.includes('FROM Games')) {
+        return [{
+          id: 1,
+          game_name: '启航',
+          game_code: 'op',
+          icon_url: '/images/game-icon-op.png',
+          supported_devices: 'All',
+          ios_download_url: iosOta,
+          android_download_url: androidDirect,
+          description: 'desc',
+        }];
+      }
+      if (query.includes('FROM Admins')) {
+        return [{ id: 1, channel_code: 'admin', is_active: 1 }];
+      }
+      return [];
+    },
+  });
+  const res = await ctrl.getLandingConfig(createJsonEvent('GET', '/api/user/landing-config?c=admin&g=op'));
+  assert.equal(res.data.game.ios_download_url, iosOta);
+  assert.equal(res.data.game.android_download_url, androidDirect);
 });
 
 test('submitPlayerFeedback rejects invalid captcha and invalid contact fields', async () => {
