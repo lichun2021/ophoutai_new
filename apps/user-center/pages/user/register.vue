@@ -1023,14 +1023,16 @@
               </div>
             </div>
             <div class="download-row-actions">
-              <button
+              <a
                 v-if="safeAndroidDownloadUrl"
-                type="button"
+                :href="safeAndroidDownloadUrl"
+                :target="isDirectDownloadUrl(safeAndroidDownloadUrl) ? undefined : '_blank'"
+                rel="noopener noreferrer"
                 class="btn-solid-orange btn-sm"
-                @click="triggerDownload('android')"
+                @click="handleDownloadClick($event, 'android')"
               >
                 立即下载
-              </button>
+              </a>
               <button
                 v-if="safeAndroidDownloadUrl"
                 type="button"
@@ -1068,14 +1070,16 @@
               </div>
             </div>
             <div class="download-row-actions">
-              <button
+              <a
                 v-if="safeIosDownloadUrl"
-                type="button"
+                :href="safeIosDownloadUrl"
+                :target="isDirectDownloadUrl(safeIosDownloadUrl) ? undefined : '_blank'"
+                :rel="isIosManifestUrl(safeIosDownloadUrl) ? undefined : 'noopener noreferrer'"
                 class="btn-solid-orange btn-sm"
-                @click="triggerDownload('ios')"
+                @click="handleDownloadClick($event, 'ios')"
               >
                 {{ isIosManifestUrl(safeIosDownloadUrl) ? '立即安装' : '立即下载' }}
-              </button>
+              </a>
               <button
                 v-if="safeIosDownloadUrl"
                 type="button"
@@ -1626,12 +1630,16 @@ const safeAndroidDownloadUrl = computed(() => sanitizeDownloadUrl(gameInfo.andro
 const safeIosDownloadUrl = computed(() => sanitizeDownloadUrl(gameInfo.ios_download_url));
 const downloadFeedback = ref<{ tone: 'info' | 'warn'; text: string } | null>(null);
 
-function triggerDownload(platform: 'android' | 'ios') {
+function handleDownloadClick(e: MouseEvent, platform: 'android' | 'ios') {
   if (!process.client) return;
   const url = platform === 'android' ? safeAndroidDownloadUrl.value : safeIosDownloadUrl.value;
-  if (!url) return;
+  if (!url) {
+    e.preventDefault();
+    return;
+  }
 
   if (clientEnv.value.isWeChatOrQQ && isDirectDownloadUrl(url)) {
+    e.preventDefault();
     downloadFeedback.value = {
       tone: 'warn',
       text: clientEnv.value.isIos
@@ -1641,20 +1649,17 @@ function triggerDownload(platform: 'android' | 'ios') {
     return;
   }
 
+  // 使用原生 <a> 导航直接唤起 itms-services:// 或下载直链，不因 UA 检测偏差拦截用户
   if (isIosManifestUrl(url)) {
-    if (!clientEnv.value.isIos) {
-      downloadFeedback.value = {
-        tone: 'warn',
-        text: 'iOS 直装链接仅支持在苹果手机 / iPad 的 Safari 浏览器中安装，请用苹果设备打开本页后点击「立即安装」。',
-      };
-      return;
-    }
-    downloadFeedback.value = {
-      tone: 'info',
-      text: '已唤起系统安装提示：请在弹窗中点击「安装」并返回桌面查看进度；首次打开若提示「未受信任的企业级开发者」，请前往 设置 → 通用 → VPN与设备管理 信任对应证书。',
-    };
-    // iOS itms-services:// 必须在当前窗口触发，不可使用 target="_blank"
-    window.location.assign(url);
+    downloadFeedback.value = clientEnv.value.isIos
+      ? {
+          tone: 'info',
+          text: '已唤起系统安装：请在弹窗中点击「安装」后返回手机桌面查看下载进度；首次打开若提示「未受信任的企业级开发者」，请前往 设置 → 通用 → VPN与设备管理 信任证书。',
+        }
+      : {
+          tone: 'warn',
+          text: '已尝试唤起 iOS 安装协议。若当前为非苹果设备不会弹出安装窗，请用苹果手机 / iPad 的 Safari 浏览器打开本页点击「立即安装」。',
+        };
     return;
   }
 
@@ -1663,12 +1668,7 @@ function triggerDownload(platform: 'android' | 'ios') {
       tone: 'info',
       text: '已开始下载安装包，请在浏览器下载列表中查看进度，下载完成后直接安装即可。',
     };
-    // 直链文件响应不会离开当前页，避免产生多余空白标签页
-    window.location.assign(url);
-    return;
   }
-
-  window.open(url, '_blank', 'noopener,noreferrer');
 }
 
 async function copyTicketNo() {

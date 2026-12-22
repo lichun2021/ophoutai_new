@@ -303,6 +303,12 @@ test('landingDownload helpers allow direct APK/PHP links and HTTPS itms-services
   const res = await ctrl.getLandingConfig(createJsonEvent('GET', '/api/user/landing-config?c=admin&g=op'));
   assert.equal(res.data.game.ios_download_url, iosOta);
   assert.equal(res.data.game.android_download_url, androidDirect);
+
+  // Confirm register.vue renders a native <a :href="safeIosDownloadUrl"> without blocking non-detected iOS browsers
+  const registerVue = await readFile(new URL('../pages/user/register.vue', import.meta.url), 'utf8');
+  assert.ok(registerVue.includes(':href="safeIosDownloadUrl"'));
+  assert.ok(registerVue.includes(':href="safeAndroidDownloadUrl"'));
+  assert.equal(registerVue.includes('window.location.assign'), false);
 });
 
 test('submitPlayerFeedback rejects invalid captcha and invalid contact fields', async () => {
