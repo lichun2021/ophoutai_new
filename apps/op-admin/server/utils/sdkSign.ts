@@ -11,7 +11,14 @@ import { getSystemParam } from './systemConfig';
  * 4) 拼接 secret 在末尾：sorted + secret
  * 5) 使用 secret 作为 HMAC key 计算 HMAC-SHA256，输出 hex 小写
  */
-export function computeSdkSign(params: Record<string, any>, secret: string): string {
+export function computeSdkSign(
+  params: Record<string, any>,
+  secret: string,
+  options?: { allowLiteralNullKeys?: string[] }
+): string {
+  const allowNullSet = options?.allowLiteralNullKeys?.length
+    ? new Set(options.allowLiteralNullKeys)
+    : null;
   // 过滤空值与 sign
   const filtered: Record<string, string> = {};
   Object.keys(params || {}).forEach((key) => {
@@ -20,7 +27,8 @@ export function computeSdkSign(params: Record<string, any>, secret: string): str
     if (value === null || value === undefined) return;
     const str = String(value).trim();
     // 将 'null' / 'undefined' 字符串视为无效值，避免客户端用字面量字符串导致参与字段不一致
-    if (str === '' || str.toLowerCase() === 'null' || str.toLowerCase() === 'undefined') return;
+    if (str === '' || str.toLowerCase() === 'undefined') return;
+    if (str.toLowerCase() === 'null' && !(allowNullSet && allowNullSet.has(key))) return;
     filtered[key] = str;
   });
 
@@ -65,13 +73,15 @@ export async function verifySdkSign(event: H3Event, secretOverride?: string): Pr
 
   const secret = secretOverride ?? (await getSystemParam('sdk_sign_secret', 'AQE!@#a123JNJKO$@#fg1'));
   const expect = computeSdkSign(params, secret);
+  if (expect === provided) return true;
 
-  // 签名对比调试日志
-  const fields = Object.keys(params).filter(k => k !== 'sign' && k !== '__signed').sort();
+  // 兼容旧会话已将服务端历史回传的字面量 "null" 存入 sid 后注销重登时参与签名的情况
+  if (String((params as any).sid ?? '').trim().toLowerCase() === 'null') {
+    const expectWithSidNull = computeSdkSign(params, secret, { allowLiteralNullKeys: ['sid'] });
+    if (expectWithSidNull === provided) return true;
+  }
 
-
-
-  return expect === provided;
+  return false;
 }
 
 

@@ -8,7 +8,16 @@ import * as PaymentSettingsCtrl from '../../controller/paymentSettings';
 import * as PaymentCtrl from '../../controller/payment';
 import * as SteamPaymentCtrl from '../../controller/steamPayment';
 import { sdkMessages } from '../../utils/i18n';
-import { getClientIp, checkGlobalBlacklist, checkIpBlacklist, checkLoginLimits, incrementAccountFailure } from '../../utils/loginRateLimit';
+import {
+  getClientIp,
+  checkGlobalBlacklist,
+  checkIpBlacklist,
+  checkLoginLimits,
+  incrementAccountFailure,
+  checkXiaohaoRateLimit,
+  banIpTemporarily,
+  CLIENT_BAN_TTL
+} from '../../utils/loginRateLimit';
 
 const router = createRouter();
 
@@ -94,13 +103,17 @@ const withLogging = (handler: Function, apiName: string) => {
           amount: "0"
         };
       } else {
+        const rawSid = requestBody.sid;
+        const safeSid = (rawSid !== null && rawSid !== undefined && String(rawSid).trim() !== '' && String(rawSid).trim().toLowerCase() !== 'null' && String(rawSid).trim().toLowerCase() !== 'undefined')
+          ? String(rawSid).trim()
+          : "";
         response = {
           z: -1,
           x: e.message || sdkMessages.login.systemError(),
           b: "",
           c: "",
           d: "",
-          sid: requestBody.sid || "",
+          sid: safeSid,
           e: Date.now().toString()
         };
       }
@@ -283,12 +296,82 @@ router.post('/login/dologin', withLoginRateGuard(withSignAndLogging(UserCtrl.sdk
 router.post('/steamlogin', withSignAndLogging(UserCtrl.steamLogin, 'Steam登录接口'));
 
 /**
+ * 小号接口防枚举守卫（/sdkapi/login/xiaohao、/sdkapi/login/addxiaohao）：
+ * 在签名校验与详细日志前预检全局/登录黑名单与每分钟 IP 频率，阻断撞号枚举。
+ */
+const withXiaohaoRateGuard = (handler: Function, routePath: string) => {
+  return defineEventHandler(async (event: H3Event) => {
+    try {
+      const headers = getHeaders(event) as Record<string, string>;
+      const ip = getClientIp(headers);
+
+      const gbl = await checkGlobalBlacklist(ip);
+      if (gbl.locked) {
+        setResponseStatus(event, 403);
+        console.warn(`[黑名单] POST ${routePath} IP=${ip} 已封禁，原因：${gbl.message}`);
+        return {
+          code: "0",
+          data: [],
+          msg: '该 IP 已被封禁',
+          a: '该 IP 已被封禁',
+          djq: null,
+          ttb: null,
+          discount: null,
+          flb: 0,
+          retry_after: gbl.retryAfter
+        };
+      }
+
+      const bl = await checkIpBlacklist(ip);
+      if (bl.locked) {
+        setResponseStatus(event, 403);
+        console.warn(`[黑名单] POST ${routePath} IP=${ip} 命中黑名单，剩余 ${bl.retryAfter}s`);
+        return {
+          code: "0",
+          data: [],
+          msg: bl.message || '该 IP 已被封禁',
+          a: bl.message || '该 IP 已被封禁',
+          djq: null,
+          ttb: null,
+          discount: null,
+          flb: 0,
+          retry_after: bl.retryAfter
+        };
+      }
+
+      const rate = await checkXiaohaoRateLimit(ip);
+      if (rate.limited) {
+        if (rate.autoBan) {
+          await banIpTemporarily(ip, rate.message || `${routePath}高频枚举`, CLIENT_BAN_TTL);
+        }
+        setResponseStatus(event, 429);
+        console.warn(`[限流] POST ${routePath} IP=${ip} ${rate.message || '请求超频'}，剩余 ${rate.retryAfter}s`);
+        return {
+          code: "0",
+          data: [],
+          msg: '请求过于频繁，请稍后再试',
+          a: '请求过于频繁，请稍后再试',
+          djq: null,
+          ttb: null,
+          discount: null,
+          flb: 0,
+          retry_after: rate.retryAfter
+        };
+      }
+    } catch (e: any) {
+      console.warn(`[小号限流] 预检异常，fail-open 放行: ${e?.message || e}`);
+    }
+    return handler(event);
+  });
+};
+
+/**
  * 获取子账号列表接口
  * @route POST /sdkapi/login/xiaohao
  * @body {z: string, c: string, e: string, f: string}
  * @returns {Object} 子账号列表结果
  */
-router.post('/login/xiaohao', withSignAndLogging(UserCtrl.getSubAccountList, '获取子账号列表接口'));
+router.post('/login/xiaohao', withXiaohaoRateGuard(withSignAndLogging(UserCtrl.getSubAccountList, '获取子账号列表接口'), '/sdkapi/login/xiaohao'));
 
 /**
  * 添加子账号接口
@@ -296,7 +379,7 @@ router.post('/login/xiaohao', withSignAndLogging(UserCtrl.getSubAccountList, '�
  * @body {z: string, c: string, e: string, f: string, x: string}
  * @returns {Object} 添加子账号结果
  */
-router.post('/login/addxiaohao', withSignAndLogging(UserCtrl.addSubAccount, '添加子账号接口'));
+router.post('/login/addxiaohao', withXiaohaoRateGuard(withSignAndLogging(UserCtrl.addSubAccount, '添加子账号接口'), '/sdkapi/login/addxiaohao'));
 
 /**
  * 编辑子账号昵称接口

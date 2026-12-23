@@ -33,6 +33,13 @@ export const CLIENT_RATE_LIMIT = 30;            // 同 IP 每分钟最多 30 次
 export const CLIENT_RATE_WINDOW = 60;           // 60s 计数窗口
 export const CLIENT_BAN_TTL = 24 * 60 * 60;     // 客户端超频触发后封禁 24h
 
+// SDK 小号接口（/sdkapi/login/xiaohao、addxiaohao）防枚举频率限制
+export const XIAOHAO_RATE_LIMIT = 60;           // 同 IP 每分钟最多 60 次请求（兼顾 NAT/多开）
+export const XIAOHAO_BAN_THRESHOLD = 180;       // 同 IP 每分钟 >= 180 次判定为自动化扫描，自动封禁 24h
+export const XIAOHAO_RATE_WINDOW = 60;          // 60s 计数窗口
+export const XIAOHAO_MISS_LIMIT = 30;           // 5 分钟内查询“用户不存在”达 30 次判定为撞号枚举，自动封禁 24h
+export const XIAOHAO_MISS_WINDOW = 5 * 60;      // 300s 窗口
+
 // ===== Redis 键名 =====
 const ipFailCntKey = (ip: string) => `login:ip_fail_cnt:${ip}`;
 const ipFailLockKey = (ip: string) => `login:ip_fail_lock:${ip}`;
@@ -44,6 +51,9 @@ const acctFailLockKey = (name: string) => `login:acct_fail_lock:${name}`;
 const globalBlacklistKey = (ip: string) => `global:ip_blacklist:${ip}`;
 // 客户端接口频率计数
 const clientRateCntKey = (ip: string) => `client:ip_rate_cnt:${ip}`;
+// SDK 小号接口防枚举频率/未命中计数
+const xiaohaoRateCntKey = (ip: string) => `sdk:xiaohao:rate:${ip}`;
+const xiaohaoMissCntKey = (ip: string) => `sdk:xiaohao:miss:${ip}`;
 
 // ===== 工具结果 =====
 export interface LoginLimitResult {
@@ -374,5 +384,60 @@ export async function checkClientRateLimit(ip: string): Promise<ClientRateResult
   } catch (e: any) {
     console.warn(`[客户端限流] 预检 Redis 异常，fail-open 放行: ${e?.message || e}`);
     return { limited: false };
+  }
+}
+
+// ==================== /sdkapi/login/xiaohao 防枚举限流 ====================
+
+/**
+ * SDK 小号查询/添加接口频率预检：
+ * - 同 IP 每分钟超过 XIAOHAO_RATE_LIMIT (60) 次返回 limited=true（429）；
+ * - 达到 XIAOHAO_BAN_THRESHOLD (180) 次时标记 autoBan=true，由 guard 写入 24h 临时黑名单。
+ * Redis 异常时 fail-open（放行）。
+ */
+export async function checkXiaohaoRateLimit(ip: string): Promise<ClientRateResult & { autoBan?: boolean }> {
+  if (!ip || ip === 'unknown') return { limited: false };
+  try {
+    const redis = getRedisCluster();
+    const cnt = await redis.incr(xiaohaoRateCntKey(ip));
+    if (cnt === 1) {
+      await redis.expire(xiaohaoRateCntKey(ip), XIAOHAO_RATE_WINDOW);
+    }
+    if (cnt > XIAOHAO_RATE_LIMIT) {
+      const ttl = await redis.ttl(xiaohaoRateCntKey(ip));
+      return {
+        limited: true,
+        autoBan: cnt >= XIAOHAO_BAN_THRESHOLD,
+        count: cnt,
+        retryAfter: ttl > 0 ? ttl : XIAOHAO_RATE_WINDOW,
+        message: `小号接口请求超频(${cnt}次/${XIAOHAO_RATE_WINDOW}秒)`,
+      };
+    }
+    return { limited: false, count: cnt };
+  } catch (e: any) {
+    console.warn(`[小号限流] 预检 Redis 异常，fail-open 放行: ${e?.message || e}`);
+    return { limited: false };
+  }
+}
+
+/**
+ * 记录 xiaohao / addxiaohao 查询“用户不存在”的未命中次数。
+ * 正常玩家均已通过 dologin 登录，不会触发“用户不存在”；
+ * 5 分钟内同 IP 连续未命中达 XIAOHAO_MISS_LIMIT (30) 次即判定为账号枚举，自动封禁 24h。
+ */
+export async function recordXiaohaoUserNotFound(ip: string): Promise<void> {
+  if (!ip || ip === 'unknown') return;
+  try {
+    const redis = getRedisCluster();
+    const cnt = await redis.incr(xiaohaoMissCntKey(ip));
+    if (cnt === 1) {
+      await redis.expire(xiaohaoMissCntKey(ip), XIAOHAO_MISS_WINDOW);
+    }
+    if (cnt >= XIAOHAO_MISS_LIMIT) {
+      await banIpTemporarily(ip, `xiaohao接口枚举不存在账号(${cnt}次/${XIAOHAO_MISS_WINDOW}秒)`, CLIENT_BAN_TTL);
+      await redis.del(xiaohaoMissCntKey(ip));
+    }
+  } catch (e: any) {
+    console.warn(`[小号限流] 记录未命中计数 Redis 异常，已忽略: ${e?.message || e}`);
   }
 }

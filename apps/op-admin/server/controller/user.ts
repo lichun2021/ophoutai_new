@@ -14,8 +14,18 @@ import { getRedisCluster } from '../utils/redis-cluster';
 import * as PaymentModel from '../model/payment';
 import { sdkMessages } from '../utils/i18n';
 import { selectGameIpByAmount } from '../utils/gameIp';
-import { getClientIp, checkGlobalBlacklist, checkLoginLimits, recordLoginFailure, recordLoginSuccess } from '../utils/loginRateLimit';
+import { getClientIp, checkGlobalBlacklist, checkLoginLimits, recordLoginFailure, recordLoginSuccess, recordXiaohaoUserNotFound } from '../utils/loginRateLimit';
 import { generateUserLoginUrl } from './payment';
+
+// 清洗 SDK 回传的 sid，避免将客户端初始字面量 "null"/"undefined" 回写进客户端内存导致注销重登签名无效
+function normalizeSdkSid(sid: unknown): string {
+    if (sid === null || sid === undefined) return '';
+    const trimmed = String(sid).trim();
+    if (!trimmed || trimmed.toLowerCase() === 'null' || trimmed.toLowerCase() === 'undefined') {
+        return '';
+    }
+    return trimmed;
+}
 function getGameIp(amount?: number): string {
     const value = typeof amount === 'number' && Number.isFinite(amount) ? amount : 0;
     return selectGameIpByAmount(value);
@@ -907,6 +917,7 @@ export const sdkLogin = async (evt: H3Event) => {
             si: isEmulator   // 模拟器检测
         } = body;
 
+        const safeServerId = normalizeSdkSid(serverId);
         usernameToLog = username || '';
 
         // 获取客户端信息
@@ -923,7 +934,7 @@ export const sdkLogin = async (evt: H3Event) => {
                 b: "",
                 c: "",
                 d: "",
-                sid: serverId || "",
+                sid: safeServerId,
                 e: Date.now().toString()
             };
         }
@@ -967,7 +978,7 @@ export const sdkLogin = async (evt: H3Event) => {
                 b: "",
                 c: "",
                 d: "",
-                sid: serverId || "",
+                sid: safeServerId,
                 e: Date.now().toString()
             };
         }
@@ -1001,7 +1012,7 @@ export const sdkLogin = async (evt: H3Event) => {
                 b: "",
                 c: "",
                 d: "",
-                sid: serverId || "",
+                sid: safeServerId,
                 e: Date.now().toString()
             };
         }
@@ -1055,7 +1066,7 @@ export const sdkLogin = async (evt: H3Event) => {
             b: userData.username || "",              // 用户名
             c: userData.password || "",              // 密码（如果需要返回）
             d: sign,                                 // 签名
-            sid: serverId || "",                     // 服务器ID
+            sid: safeServerId,                       // 服务器ID
             e: Date.now().toString(),                // 登录时间戳  
             gameip: getGameIp(rechargeTotal),          // 按支付宝/微信成功充值总额选择游戏服IP
             rechargeUrl: rechargeUrl,
@@ -1331,7 +1342,7 @@ export const steamLogin = async (evt: H3Event) => {
             b: userData.username || "",
             c: userData.password || "",
             d: sign,
-            sid: serverId || "",
+            sid: normalizeSdkSid(serverId),
             e: Date.now().toString(),
             gameip: getGameIp(rechargeTotal),
             rechargeUrl: rechargeUrl,
@@ -1402,6 +1413,7 @@ export const getSubAccountList = async (evt: H3Event) => {
                 code: "0",
                 data: [],
                 msg: "用户名不能为空",
+                a: "用户名不能为空",
                 djq: null,
                 ttb: null,
                 discount: null,
@@ -1416,11 +1428,14 @@ export const getSubAccountList = async (evt: H3Event) => {
         }) as any[];
 
         if (user.length === 0) {
+            const headers = getHeaders(evt) as Record<string, string>;
+            await recordXiaohaoUserNotFound(getClientIp(headers));
             setResponseStatus(evt, 200);
             return {
                 code: "0",
                 data: [],
                 msg: "用户不存在",
+                a: "用户不存在",
                 djq: null,
                 ttb: null,
                 discount: null,
@@ -1440,12 +1455,17 @@ export const getSubAccountList = async (evt: H3Event) => {
             // 生成签名 - 使用 subUser.id 来生成签名
             const signString = `${subUser.id}${currentTime}${config.thirdPartyConfig?.accessKey || 'default_key'}`;
             const sign = crypto.createHash('md5').update(signString).digest('hex');
+            const subId = subUser.id?.toString() || '';
+            const subNickname = subUser.username;
 
             return {
-                username: subUser.id?.toString() || '',  // 返回 subusers 的 id
-                nickname: subUser.username,              // nickname 是子账号的完整名称
+                username: subId,                         // 返回 subusers 的 id
+                nickname: subNickname,                   // nickname 是子账号的完整名称
                 login_time: currentTime,
-                sign: sign
+                sign: sign,
+                // 兼容 2026-12-21 混淆版安卓包（Lw1/v$a 未加 @SerializedName: a=username, b=nickname）
+                a: subId,
+                b: subNickname
             };
         });
 
@@ -1456,6 +1476,9 @@ export const getSubAccountList = async (evt: H3Event) => {
             code: "1",  // 成功返回字符串"1"
             data: subAccountList,
             msg: "查询成功",
+            // 兼容 2026-12-21 混淆版安卓包（Lw1/v 未加 @SerializedName: a=msg, b=data）
+            a: "查询成功",
+            b: subAccountList,
             djq: null,
             ttb: null,
             discount: null,
@@ -1465,10 +1488,12 @@ export const getSubAccountList = async (evt: H3Event) => {
     } catch (e: any) {
         console.error("获取子账号列表异常:", e);
         setResponseStatus(evt, 200);
+        const errMsg = e.message || "获取子账号列表失败";
         return {
             code: "0",
             data: [],
-            msg: e.message || "获取子账号列表失败",
+            msg: errMsg,
+            a: errMsg,
             djq: null,
             ttb: null,
             discount: null,
@@ -1500,6 +1525,7 @@ export const addSubAccount = async (evt: H3Event) => {
                 code: "0",
                 data: [],
                 msg: "用户名不能为空",
+                a: "用户名不能为空",
                 djq: null,
                 ttb: null,
                 discount: null,
@@ -1514,11 +1540,14 @@ export const addSubAccount = async (evt: H3Event) => {
         }) as any[];
 
         if (user.length === 0) {
+            const headers = getHeaders(evt) as Record<string, string>;
+            await recordXiaohaoUserNotFound(getClientIp(headers));
             setResponseStatus(evt, 200);
             return {
                 code: "0",
                 data: [],
                 msg: "主用户不存在",
+                a: "主用户不存在",
                 djq: null,
                 ttb: null,
                 discount: null,
@@ -1538,6 +1567,7 @@ export const addSubAccount = async (evt: H3Event) => {
                 code: "0",
                 data: [],
                 msg: "每个主账号最多只能创建10个子账号",
+                a: "每个主账号最多只能创建10个子账号",
                 djq: null,
                 ttb: null,
                 discount: null,
@@ -1562,6 +1592,7 @@ export const addSubAccount = async (evt: H3Event) => {
                 code: "0",
                 data: [],
                 msg: "子账号名已存在",
+                a: "子账号名已存在",
                 djq: null,
                 ttb: null,
                 discount: null,
@@ -1583,12 +1614,17 @@ export const addSubAccount = async (evt: H3Event) => {
         const subAccountList = subUsers.map(subUser => {
             const signString = `${subUser.id}${currentTime}${config.thirdPartyConfig?.accessKey || 'default_key'}`;
             const sign = crypto.createHash('md5').update(signString).digest('hex');
+            const subId = subUser.id?.toString() || '';
+            const subNickname = subUser.username;
 
             return {
-                username: subUser.id?.toString() || '',  // 返回 subusers 的 id
-                nickname: subUser.username,              // nickname 是子账号的完整名称
+                username: subId,                         // 返回 subusers 的 id
+                nickname: subNickname,                   // nickname 是子账号的完整名称
                 login_time: currentTime,
-                sign: sign
+                sign: sign,
+                // 兼容 2026-12-21 混淆版安卓包（Lw1/v$a: a=username, b=nickname）
+                a: subId,
+                b: subNickname
             };
         });
 
@@ -1597,6 +1633,9 @@ export const addSubAccount = async (evt: H3Event) => {
             code: "1",  // 成功返回字符串"1"
             data: subAccountList,  // 返回完整的子账号列表
             msg: "添加子账号成功",
+            // 兼容 2026-12-21 混淆版安卓包（Lw1/v: a=msg, b=data）
+            a: "添加子账号成功",
+            b: subAccountList,
             djq: null,
             ttb: null,
             discount: null,
@@ -1613,6 +1652,7 @@ export const addSubAccount = async (evt: H3Event) => {
                 code: "0",
                 data: [],
                 msg: "每个主账号最多只能创建10个子账号",
+                a: "每个主账号最多只能创建10个子账号",
                 djq: null,
                 ttb: null,
                 discount: null,
@@ -1621,10 +1661,12 @@ export const addSubAccount = async (evt: H3Event) => {
         }
 
         setResponseStatus(evt, 200);
+        const errMsg = e.message || "添加子账号失败";
         return {
             code: "0",
             data: [],
-            msg: e.message || "添加子账号失败",
+            msg: errMsg,
+            a: errMsg,
             djq: null,
             ttb: null,
             discount: null,
