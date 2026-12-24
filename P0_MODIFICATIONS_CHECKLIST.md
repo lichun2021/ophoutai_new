@@ -104,7 +104,7 @@
 
 ### API 签名密钥 (3个应用)
 14. ✅ `apps/user-center/server/utils/apiSign.ts`
-    - **移除**: `process.env.API_SIGN_KEY || 'fasdjhkfh2348!@#$!617'`
+    - **移除**: `process.env.API_SIGN_KEY || '<API_SIGN_KEY>'`
     - **改为**: `process.env.API_SIGN_KEY!`
     - **新增**: 缺少时抛出异常
 

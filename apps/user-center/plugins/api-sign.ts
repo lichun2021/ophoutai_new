@@ -85,7 +85,7 @@ function collectSignedFields(payload: Record<string, any>, source: any) {
 
 export default defineNuxtPlugin((nuxtApp) => {
   const config = useRuntimeConfig();
-  const apiKey = config.public?.apiSignKey || 'fasdjhkfh2348!@#$!617';
+  const apiKey = config.public?.apiSignKey;
   // 全局记录已签名的请求（用 WeakSet 记录 options 对象，避免内存泄漏）
   const signedRequests = new WeakSet<any>();
 

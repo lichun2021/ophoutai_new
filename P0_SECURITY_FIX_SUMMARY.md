@@ -80,7 +80,7 @@ const dbConfig = {
 const secret = process.env.ADMIN_SESSION_SECRET || 'q1w21124124!@!@#E@!';
 
 // ❌ API 签名密钥硬编码
-const API_KEY = process.env.API_SIGN_KEY || 'fasdjhkfh2348!@#$!617';
+const API_KEY = process.env.API_SIGN_KEY || '<API_SIGN_KEY>';
 ```
 
 **泄露位置**: 22处硬编码

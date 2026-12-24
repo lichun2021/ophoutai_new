@@ -6,18 +6,24 @@ const instancesUser  = Math.max(1, cpus);
 const instancesOp    = Math.max(1, Math.floor((cpus * 2) / 3));
 const instancesAgent = Math.max(1, Math.floor(cpus / 3));
 
-const SHARED = {
-  DB_HOST: '127.0.0.1', DB_PORT: '3306', DB_USER: 'root',
-  DB_PASSWORD: 'Tz9#mQ!kR8@vX2$pN5jL',
-  DB_NAME: 'quantum_db',
-  REDIS_HOST: '127.0.0.1', REDIS_PORT: '6379', REDIS_PASSWORD: '',
-  JWT_SECRET: '3587d7546a3d93796e6d3e83e6731bffb5f843c1251aa1b14213e75c6c81cbe0',
-  JWT_EXPIRES_IN: '4h',
-  ADMIN_SESSION_SECRET: '8a141dd93492d3c8d686905dfb108a1c358323cac029ea43442e47b44f3cc666',
-  API_SIGN_KEY: 'fasdjhkfh2348!@#$!617',
+// Read only the deployment settings used by these three applications.
+const fs = require('node:fs');
+const envFile = path.join(APPS_ROOT, '.env.production');
+const env = fs.existsSync(envFile) ? require('node:util').parseEnv(fs.readFileSync(envFile, 'utf8')) : process.env;
+const SHARED = {};
+for (const name of ['DB_HOST', 'DB_PORT', 'DB_USER', 'DB_PASSWORD', 'DB_NAME',
+  'REDIS_HOST', 'REDIS_PORT', 'JWT_SECRET', 'ADMIN_SESSION_SECRET', 'API_SIGN_KEY']) {
+  if (!env[name]) throw new Error('缺少后台运行配置 ' + name);
+  SHARED[name] = env[name];
+}
+Object.assign(SHARED, {
+  REDIS_PASSWORD: env.REDIS_PASSWORD || '',
+  NUXT_PUBLIC_API_SIGN_KEY: env.API_SIGN_KEY,
+  JWT_EXPIRES_IN: env.JWT_EXPIRES_IN || '4h',
+  JWT_REVOKED_ISSUES: env.JWT_REVOKED_ISSUES || '',
   LOG_LEVEL: 'info',
   ADMIN_LOGIN_IP_WHITELIST: '*'
-};
+});
 
 // 进程防护通用配置（防止内存增长被 OOM 杀、崩溃风暴、日志撑满磁盘）
 const PROTECT = {

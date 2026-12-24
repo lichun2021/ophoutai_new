@@ -6,6 +6,11 @@ let registerIpColumnReady = false;
 
 export const ensureRegisterIpColumn = async () => {
     if (registerIpColumnReady) return;
+    const columns = await sql({ query: "SHOW COLUMNS FROM Users LIKE 'register_ip'" });
+    if (Array.isArray(columns) && columns.length) {
+        registerIpColumnReady = true;
+        return;
+    }
     try {
         await sql({
             query: 'ALTER TABLE Users ADD COLUMN register_ip VARCHAR(64) NULL DEFAULT NULL AFTER status',

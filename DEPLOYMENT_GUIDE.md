@@ -161,7 +161,7 @@ pm2 start ecosystem.config.js
 
 ### 1. 修改 MySQL 密码 (旧密码已泄露)
 
-**重要**: 旧的硬编码密码 `Tz9#mQ!kR8@vX2$pN5jL` 已泄露，必须立即修改！
+**重要**: 旧的硬编码密码 `<DB_PASSWORD>` 已泄露，必须立即修改！
 
 ```bash
 # 1. 登录 MySQL
@@ -346,7 +346,7 @@ mysql -u root -p  # 手动测试
 echo $DB_PASSWORD
 
 # 3. 如果密码包含特殊字符，使用引号
-export DB_PASSWORD='Tz9#mQ!kR8@vX2$pN5jL'
+export DB_PASSWORD='<DB_PASSWORD>'
 
 # 4. 检查 MySQL 用户权限
 mysql -u root -p
@@ -445,14 +445,14 @@ pm2 start ecosystem.config.js --listen-timeout 10000
 **解决方法**:
 ```bash
 # 方式1: 使用单引号 (最安全)
-export DB_PASSWORD='Tz9#mQ!kR8@vX2$pN5jL'
+export DB_PASSWORD='<DB_PASSWORD>'
 
 # 方式2: 转义特殊字符
 export DB_PASSWORD="Tz9#mQ\!kR8@vX2\$pN5jL"
 
 # 方式3: 使用 .env 文件 (推荐)
 # .env 文件中不需要转义
-DB_PASSWORD=Tz9#mQ!kR8@vX2$pN5jL
+DB_PASSWORD=<DB_PASSWORD>
 ```
 
 ---

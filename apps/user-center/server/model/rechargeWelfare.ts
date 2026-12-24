@@ -21,6 +21,8 @@ let tableReadyPromise: Promise<void> | null = null;
 export const ensureRechargeWelfareTable = async (): Promise<void> => {
   if (!tableReadyPromise) {
     tableReadyPromise = (async () => {
+      const tables = await sql({ query: "SHOW TABLES LIKE 'RechargeWelfareClaims'" });
+      if (Array.isArray(tables) && tables.length) return;
       await sql({
         query: `
           CREATE TABLE IF NOT EXISTS RechargeWelfareClaims (
