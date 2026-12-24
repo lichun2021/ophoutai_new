@@ -1,3 +1,4 @@
+import { identifier } from '@quantum/shared/server/utils/inputTypes';
 import { H3Event, readBody, getQuery, createError } from 'h3';
 import * as CDKModel from '../model/cdk';
 
@@ -98,14 +99,14 @@ const OP_ADMIN_BASE = process.env.OP_ADMIN_BASE_URL || 'http://localhost:3003';
 
 export const redeem = async (evt: H3Event) => {
   const body = await readBody(evt);
-  console.log(`[CDK][redeem][proxy] 转发请求到 op-admin`, { body });
+  const input = { ...body, server: identifier(body?.server), playerId: identifier(body?.playerId), code: identifier(body?.code) };
 
   let result: any;
   try {
     const resp = await fetch(`${OP_ADMIN_BASE}/api/client/cdk/redeem`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      body: JSON.stringify(input),
     });
 
     result = await resp.json();

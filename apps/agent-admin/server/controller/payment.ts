@@ -1,3 +1,4 @@
+import { checkPaymentFields, identifier } from '@quantum/shared/server/utils/inputTypes';
 import { requireAuth } from '@quantum/shared/server/utils/jwt';
 import { getCardProduct } from '@quantum/shared/server/utils/cardProduct';
 import { findPaymentNotificationOrder, forwardGiftPayment } from '@quantum/shared/server/utils/giftPaymentProxy';
@@ -1278,7 +1279,7 @@ export const getPaymentByUserID = defineEventHandler(async (event) => {
     try {
         console.log('开始处理支付确认请求');
         const body = await readBody(evt);
-        const { transaction_id } = body;
+        const transaction_id = identifier(body?.transaction_id);
         
         console.log('支付确认参数:', { transaction_id });
         
@@ -1630,6 +1631,7 @@ export const doPayment = async (evt: H3Event) => {
         const query = getQuery(evt) || {};
         const safeBody = (body && typeof body === 'object') ? body : {};
         const params = { ...query, ...safeBody }; // 以 query 为主，再覆盖 body
+        checkPaymentFields(params);
 
         // Unipay/pay 参数映射 - 按照Java客户端参数格式
         let paymentMethod = typeof params.z === 'string' ? params.z.toLowerCase() : ''; // 支付方式 (zfb, wx, ptb, kf等) → payment_way (转中文)
@@ -3567,7 +3569,7 @@ export const analyzePaymentWay = async (evt: H3Event) => {
 export const queryPaymentOrder = async (evt: H3Event) => {
     try {
         const body = await readBody(evt);
-        const { transaction_id } = body;
+        const transaction_id = identifier(body?.transaction_id);
 
         console.log('[PaymentQuery] 开始询单:', { transaction_id });
 

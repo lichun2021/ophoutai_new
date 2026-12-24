@@ -36,6 +36,23 @@ function event(cookie) {
     return h3.createEvent(req, res);
 }
 
+test('只撤销指定用户和签发时刻，保留其他会话及正常重登', t => {
+    const jwt = require(require.resolve('jsonwebtoken', { paths: [path.resolve(__dirname, '../../user-center')] }));
+    const key = require('node:crypto').randomBytes(32).toString('hex');
+    const iat = Math.floor(Date.now() / 1000) - 60;
+    for (const name of ['JWT_SECRET', 'JWT_REVOKED_ISSUES']) {
+        const prior = process.env[name];
+        t.after(() => { if (prior === undefined) delete process.env[name]; else process.env[name] = prior; });
+    }
+    process.env.JWT_SECRET = key;
+    process.env.JWT_REVOKED_ISSUES = '42:' + iat;
+    const session = load(source('../../../packages/shared/server/utils/jwt.ts'), { jsonwebtoken: { default: jwt } });
+    const issued = userId => jwt.sign({ userId, iat }, key, { expiresIn: '4h' });
+    assert.throws(() => session.verifyJWT(issued(42)));
+    assert.equal(session.verifyJWT(issued(43)).userId, 43);
+    assert.equal(session.verifyJWT(session.signJWT({ userId: 42, username: 'fixture', channelCode: 'test' })).userId, 42);
+});
+
 function sessionFixture() {
     const enabled = new Set([17]);
     const sets = new Map();
@@ -184,11 +201,13 @@ test('login controller requires an enabled account, matching password and verifi
     };
     const { login } = load(`
         import {readBody, createError} from 'h3';
+        import {checkTextFields} from '@quantum/shared/server/utils/inputTypes';
         import * as crypto from 'node:crypto';
         import * as AdminModel from '../model/admin';
         import {verify2FAToken} from '../utils/auth';
         ${loginDeclaration.getText(tree)}
     `, {
+        '@quantum/shared/server/utils/inputTypes': load(source('../../../packages/shared/server/utils/inputTypes.ts'), {}),
         '../model/admin': model,
         '../utils/auth': { verify2FAToken: (code, seed) => code === '123456' && seed === account.google_2fa_secret },
     });

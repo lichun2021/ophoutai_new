@@ -1,3 +1,4 @@
+import { checkSqlValues } from '@quantum/shared/server/utils/inputTypes';
 import * as mysql from 'mysql2/promise';
 import { RowDataPacket } from 'mysql2';
 import { listActive, getByIdentifier, type GameServerConfig } from '../model/gameServers';
@@ -20,6 +21,7 @@ function getOrCreatePool(cfg: GameServerConfig): mysql.Pool {
   const existing = pools.get(key);
   if (existing) return existing;
   const pool = mysql.createPool({
+    stringifyObjects: true,
     host: cfg.dbip,
     port: 3306,
     user: cfg.dbuser,
@@ -27,13 +29,14 @@ function getOrCreatePool(cfg: GameServerConfig): mysql.Pool {
     waitForConnections: true,
     connectionLimit: parseInt(process.env.GAME_DB_CONNECTION_LIMIT || '50'),
     queueLimit: parseInt(process.env.GAME_DB_QUEUE_LIMIT || '0'),
-    multipleStatements: true
+    multipleStatements: false
   });
   pools.set(key, pool);
   return pool;
 }
 
 export const gameDbSql = async ({ query, values = [], database }: Options) => {
+  checkSqlValues(values);
   if (!database) {
     throw new Error('gameDbSql 需要提供 database(bname)，例如 game_1');
   }
@@ -46,11 +49,11 @@ export const gameDbSql = async ({ query, values = [], database }: Options) => {
   try {
     const pool = getOrCreatePool(cfg);
     connection = await pool.getConnection();
-    await connection.query(`USE \`${cfg.bname}\``);
+    await connection.query('USE ??', [cfg.bname]);
     const [rows] = await connection.query(query, values);
     return rows;
   } catch (err) {
-    console.error('Game DB Query error:', err);
+    console.error('Game DB Query error:', (err as any)?.code);
     throw err;
   } finally {
     if (connection) connection.release();

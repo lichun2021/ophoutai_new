@@ -1,3 +1,4 @@
+import { checkSqlValues } from '@quantum/shared/server/utils/inputTypes';
 import mysql, {  ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 
 interface Options {
@@ -21,6 +22,7 @@ const dbConfig = {
 // console.log('🔧 数据库配置已加载');
 
 const pool = mysql.createPool({
+  stringifyObjects: true,
   host: dbConfig.host,
   port: dbConfig.port,
   user: dbConfig.user,
@@ -46,11 +48,12 @@ pool.on('enqueue', () => {
 });
 
 export const sql = async ({ query, values = [] }: Options) => {
+  checkSqlValues(values);
   try {
     const [rows] = await pool.query<RowDataPacket[] | ResultSetHeader>(query, values);
     return rows;
   } catch (err) {
-    console.error('Query error:', err);
+    console.error('Query error:', (err as any)?.code);
     throw err;
   }
 };

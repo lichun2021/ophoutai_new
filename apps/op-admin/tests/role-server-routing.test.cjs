@@ -146,6 +146,7 @@ test('cash mall proxy binds UUID, account and server before forwarding', async (
     for (const [serverId, suppliedServerId, expected] of [[10021, 10021, true], [10021, 10017, false], [10022, 10022, false]]) {
         let forwarded;
         const fn = loadFunction('user-center', 'controller/payment.ts', 'doPayment', {
+            checkPaymentFields: require('jiti').createJiti(__filename)('@quantum/shared/server/utils/inputTypes').checkPaymentFields,
             readBody: async event => event.body, getQuery: () => ({}),
             SystemFixture: { getSystemParam: async (_key, fallback) => fallback },
             SignFixture: { computeSdkSign: () => 'fixture-signature' },

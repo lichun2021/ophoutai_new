@@ -1,3 +1,4 @@
+import { identifier } from '@quantum/shared/server/utils/inputTypes';
 import { H3Event, readBody, getQuery, createError } from 'h3';
 import { gameDbSql } from '../db/gameDb';
 import * as CDKModel from '../model/cdk';
@@ -183,7 +184,9 @@ async function getPlayerInfo(server: string, playerId: string): Promise<PlayerIn
 
 export const redeem = async (evt: H3Event) => {
   const body = await readBody(evt);
-  const { server, playerId, code } = body || {};
+  const server = identifier(body?.server);
+  const playerId = identifier(body?.playerId);
+  const code = identifier(body?.code);
   if (!server || !playerId || !code) {
     throw createError({ status: 400, message: '缺少参数：server/playerId/code' });
   }

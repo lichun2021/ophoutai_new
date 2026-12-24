@@ -35,10 +35,8 @@ const withLogging = (handler: Function, apiName: string) => {
     // 访问日志
     const maskIpForPrivacy = apiName.includes('登录');
     console.log(`[IN] 时间: ${new Date().toISOString()}`);
-    console.log(`[IN] 路径: ${method} ${url.pathname}${url.search}`);
+    console.log(`[IN] 路径: ${method} ${url.pathname}`);
     console.log(`[IN] IP: ${maskIpForPrivacy ? '[masked]' : ipAddress}, ${userAgent.split(' ')[0]}`);
-    console.log(`[IN] 参数: 用户名=${(requestBody as any)?.z ?? 'N/A'}, 登录类型=${(requestBody as any)?.c ?? 'N/A'}, 游戏ID=${(requestBody as any)?.d ?? 'N/A'}, 代理ID=${(requestBody as any)?.f ?? 'N/A'}`);
-    console.log(`[IN] 请求体: ${JSON.stringify(requestBody)}`);
     console.log('=========================================');
 
     let response: any = {};

@@ -13,6 +13,9 @@ export interface JWTPayload {
 // JWT 配置
 const JWT_SECRET = process.env.JWT_SECRET!;
 const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '4h';
+// Incident response can revoke an exact userId:iat pair without invalidating
+// a fresh login or sessions belonging to other players.
+const revokedIssues = new Set((process.env.JWT_REVOKED_ISSUES || '').split(',').filter(Boolean));
 const JWT_COOKIE_NAME = process.env.JWT_COOKIE_NAME || 'quantum_auth_token';
 const JWT_COOKIE_MAX_AGE = parseInt(process.env.JWT_COOKIE_MAX_AGE || '14400000'); // 4小时 (毫秒)
 
@@ -43,7 +46,11 @@ export function verifyJWT(token: string): JWTPayload {
   }
 
   try {
-    return jwt.verify(token, JWT_SECRET) as JWTPayload;
+    const payload = jwt.verify(token, JWT_SECRET) as JWTPayload;
+    if (revokedIssues.has(`${payload.userId}:${payload.iat}`)) {
+      throw new Error('登录会话已撤销');
+    }
+    return payload;
   } catch (err: any) {
     if (err.name === 'TokenExpiredError') {
       throw new Error('Token 已过期，请重新登录');

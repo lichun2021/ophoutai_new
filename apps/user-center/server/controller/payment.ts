@@ -1,3 +1,4 @@
+import { checkPaymentFields, identifier } from '@quantum/shared/server/utils/inputTypes';
 import { getCardProduct } from '@quantum/shared/server/utils/cardProduct';
 import { findPaymentNotificationOrder, forwardGiftPayment } from '@quantum/shared/server/utils/giftPaymentProxy';
 import * as PaymentModel from '../model/payment';
@@ -1338,7 +1339,7 @@ export const getPaymentByUserID = defineEventHandler(async (event) => {
     try {
         console.log('开始处理支付确认请求');
         const body = await readBody(evt);
-        const { transaction_id } = body;
+        const transaction_id = identifier(body?.transaction_id);
         
         console.log('支付确认参数:', { transaction_id });
         
@@ -1737,6 +1738,7 @@ export const doPayment = async (evt: H3Event) => {
         }
         const query = getQuery(evt) || {};
         const params = { ...query, ...(body && typeof body === 'object' ? body : {}) };
+        checkPaymentFields(params);
 
         const extractGiftCharacter = (serverUrl: any) => {
             try {
@@ -2400,7 +2402,7 @@ export const analyzePaymentWay = async (evt: H3Event) => {
 export const queryPaymentOrder = async (evt: H3Event) => {
     try {
         const body = await readBody(evt);
-        const { transaction_id } = body;
+        const transaction_id = identifier(body?.transaction_id);
 
         console.log('[PaymentQuery] 开始询单:', { transaction_id });
 

@@ -1,3 +1,4 @@
+import { checkPaymentFields, identifier } from '@quantum/shared/server/utils/inputTypes';
 import { GameServerTargetError } from '../utils/gameServerTargets';
 import { activatePaidCard } from '@quantum/shared/server/utils/cardEntitlements';
 import { getCardProduct } from '@quantum/shared/server/utils/cardProduct';
@@ -1382,7 +1383,7 @@ export const getPaymentByUserID = defineEventHandler(async (event) => {
 /* export const confirmPayment = async(evt:H3Event) => {
     try {
         const body = await readBody(evt);
-        const { transaction_id } = body;
+        const transaction_id = identifier(body?.transaction_id);
         
         
         if (!transaction_id) {
@@ -1704,6 +1705,7 @@ export const doPayment = async (evt: H3Event) => {
         const query = getQuery(evt) || {};
         const safeBody = (body && typeof body === 'object') ? body : {};
         const params = { ...query, ...safeBody }; // 以 query 为主，再覆盖 body
+        checkPaymentFields(params);
 
         // Unipay/pay 参数映射 - 按照Java客户端参数格式
         let paymentMethod = typeof params.z === 'string' ? params.z.toLowerCase() : ''; // 支付方式 (zfb, wx, ptb, kf等) → payment_way (转中文)
@@ -3576,7 +3578,7 @@ export const analyzePaymentWay = async (evt: H3Event) => {
 export const queryPaymentOrder = async (evt: H3Event) => {
     try {
         const body = await readBody(evt);
-        const { transaction_id } = body;
+        const transaction_id = identifier(body?.transaction_id);
 
 
         if (!transaction_id) {

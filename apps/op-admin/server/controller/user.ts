@@ -1,3 +1,4 @@
+import { checkTextFields } from '@quantum/shared/server/utils/inputTypes';
 import type { RowDataPacket } from 'mysql2/promise';
 import * as UserModel from '../model/user';
 import { H3Event, getHeaders, getQuery } from 'h3';
@@ -199,7 +200,7 @@ export const checkUser = async (evt: H3Event) => {
 export const webLogin = async (evt: H3Event) => {
     try {
         const body = await readBody(evt);
-
+        checkTextFields(body, 'username', 'password');
         const { username, password } = body;
 
         if (!username || !password) {
@@ -376,7 +377,7 @@ export const insert = async (evt: H3Event) => {
 export const reg = async (evt: H3Event) => {
     try {
         const body = await readBody(evt);
-        console.log("reg:", body)
+
 
         // 检查用户是否已存在
         const existingUser = await UserModel.findByThirdpartyUid(body.thirdparty_uid);
@@ -665,8 +666,7 @@ export const userLogin = async (evt: H3Event) => {
 
     try {
         const body = await readBody(evt);
-        console.log("用户登录请求:", body);
-
+        checkTextFields(body, 'username', 'password', 't');
         const { username, password, t } = body;
         usernameToLog = username || '';
 
@@ -698,7 +698,6 @@ export const userLogin = async (evt: H3Event) => {
             }
         }
 
-        console.log("正在查询用户:", username || `[autologin token]`);
 
         let user: any[] = [];
         if (password) {
@@ -740,9 +739,7 @@ export const userLogin = async (evt: H3Event) => {
             throw createError({ status: 400, message: '缺少密码或登录 token' });
         }
 
-        console.log("数据库查询结果:", user.length > 0 ? "找到用户" : "未找到用户");
-
-        if (user.length === 0) {
+        if (user.length !== 1) {
             console.log("用户登录失败: 用户名或密码错误");
 
             // 记录失败的登录尝试
@@ -814,7 +811,7 @@ export const userLogin = async (evt: H3Event) => {
             await recordLoginSuccess(ipAddress, username);
         }
 
-        console.log("用户登录成功:", userData.username);
+        console.log("用户登录成功", { userId: userData.id });
 
         // 记录成功的登录
         const UserLoginLogsModel = await import('../model/userLoginLogs');
@@ -848,7 +845,6 @@ export const userLogin = async (evt: H3Event) => {
             }
         };
 
-        console.log("用户登录返回数据:", response);
         return response;
     } catch (e: any) {
         // 限流拦截（403/429）：已在预检处打印一行精简日志，这里直接抛出，不打印堆栈、不记登录日志
@@ -893,8 +889,7 @@ export const sdkLogin = async (evt: H3Event) => {
 
     try {
         const body = await readBody(evt);
-        // 避免打印明文密码、设备标识等敏感信息
-        console.log("SDK登录", { username: body?.z || '', gameId: body?.d || '' });
+        checkTextFields(body, 'z', 'b');
 
         // 获取SDK参数
         const {
@@ -947,9 +942,7 @@ export const sdkLogin = async (evt: H3Event) => {
             values: [username, password],
         }) as any[];
 
-        console.log("SDK数据库查询结果:", user.length > 0 ? "找到用户" : "未找到用户");
-
-        if (user.length === 0) {
+        if (user.length !== 1) {
             console.log("SDK登录失败: 用户名或密码错误");
 
             // 记录失败的登录尝试
@@ -1019,7 +1012,7 @@ export const sdkLogin = async (evt: H3Event) => {
 
         loginSuccess = true;
 
-        console.log("SDK用户登录成功:", userData.username);
+        console.log("SDK用户登录成功", { userId: userData.id });
 
         // // 记录成功的登录
         // try {
@@ -1073,7 +1066,6 @@ export const sdkLogin = async (evt: H3Event) => {
             mallUrl: mallUrl
         };
 
-        console.log("SDK登录返回数据:", response);
 
         // 登录成功：清除该 IP / 账号的失败计数与失败锁（登录成功后不再限制同一 IP 重复登录）
         await recordLoginSuccess(ipAddress, username);
@@ -1350,7 +1342,6 @@ export const steamLogin = async (evt: H3Event) => {
         };
 
         const steamResponse = { ...response, steam_notify_url: steamNotifyUrl };
-        console.log("Steam登录返回数据:", steamResponse);
         return steamResponse;
 
     } catch (e: any) {
@@ -1397,8 +1388,7 @@ export const steamLogin = async (evt: H3Event) => {
 export const getSubAccountList = async (evt: H3Event) => {
     try {
         const body = await readBody(evt);
-        console.log("获取子账号列表请求:", body);
-
+        checkTextFields(body, 'z');
         const {
             z: username,     // 用户名
             c: gameId,       // 游戏ID
@@ -1509,8 +1499,7 @@ export const getSubAccountList = async (evt: H3Event) => {
 export const addSubAccount = async (evt: H3Event) => {
     try {
         const body = await readBody(evt);
-
-
+        checkTextFields(body, 'z');
         const {
             z: username,        // 主用户名
             c: gameId,          // 游戏ID
@@ -2114,8 +2103,7 @@ export const updateSubUserWuid = async (evt: H3Event) => {
 export const register = async (evt: H3Event) => {
     try {
         const body = await readBody(evt);
-
-
+        checkTextFields(body, 'username', 'password');
         // 参数验证
         if (!body.username || !body.password) {
             return {

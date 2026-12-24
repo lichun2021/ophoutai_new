@@ -1,3 +1,4 @@
+import { checkTextFields } from '@quantum/shared/server/utils/inputTypes';
 import * as UserModel from '../model/user';
 import {H3Event, getHeaders, getQuery} from 'h3';
 import { User } from '../model/user';
@@ -187,6 +188,7 @@ export const checkUser = async(evt:H3Event) => {
 export const webLogin = async(evt: H3Event) => {
     try {
         const body = await readBody(evt);
+        checkTextFields(body, 'username', 'password');
         
         const { username, password } = body;
         
@@ -364,7 +366,7 @@ export const insert = async(evt:H3Event) => {
 export const reg = async(evt:H3Event) => {
     try{
         const body =  await readBody(evt);
-        console.log("reg:",body)
+
 
         // 检查用户是否已存在
         const existingUser = await UserModel.findByThirdpartyUid(body.thirdparty_uid);
@@ -653,7 +655,7 @@ export const userLogin = async(evt: H3Event) => {
     
     try {
         const body = await readBody(evt);
-        console.log("用户登录请求:", body);
+        checkTextFields(body, 'username', 'password', 't');
         
         const { username, password, ts, sig } = body;
         usernameToLog = username || '';
@@ -673,8 +675,7 @@ export const userLogin = async(evt: H3Event) => {
             console.log("用户登录失败: 用户名为空");
             throw createError({ status: 400, message: '用户名不能为空' });
         }
-        
-        console.log("正在查询用户:", username);
+
 
         let user: any[] = [];
         if (password) {
@@ -712,10 +713,8 @@ export const userLogin = async(evt: H3Event) => {
         } else {
             throw createError({ status: 400, message: '缺少密码或签名' });
         }
-        
-        console.log("数据库查询结果:", user.length > 0 ? "找到用户" : "未找到用户");
-        
-        if (user.length === 0) {
+
+        if (user.length !== 1) {
             console.log("用户登录失败: 用户名或密码错误");
             
             // 记录失败的登录尝试
@@ -776,8 +775,8 @@ export const userLogin = async(evt: H3Event) => {
         }
         
         loginSuccess = true;
-        
-        console.log("用户登录成功:", userData.username);
+
+        console.log("用户登录成功", { userId: userData.id });
         
         // 记录成功的登录
         const UserLoginLogsModel = await import('../model/userLoginLogs');
@@ -810,8 +809,7 @@ export const userLogin = async(evt: H3Event) => {
                 isUser: true
             }
         };
-        
-        console.log("用户登录返回数据:", response);
+
         return response;
     } catch (e: any) {
         console.error("用户登录异常:", e);
@@ -856,8 +854,7 @@ export const sdkLogin = async(evt: H3Event) => {
     
     try {
         const body = await readBody(evt);
-        // 避免打印明文密码、设备标识等敏感信息
-        console.log("SDK登录", { username: body?.z || '', gameId: body?.d || '' });
+        checkTextFields(body, 'z', 'b');
         
         // 获取SDK参数
         const {
@@ -907,10 +904,8 @@ export const sdkLogin = async(evt: H3Event) => {
             query: 'SELECT * FROM Users WHERE username = ? AND password = ?',
             values: [username, password],
         }) as any[];
-        
-        console.log("SDK数据库查询结果:", user.length > 0 ? "找到用户" : "未找到用户");
-        
-        if (user.length === 0) {
+
+        if (user.length !== 1) {
             console.log("SDK登录失败: 用户名或密码错误");
             
             // 记录失败的登录尝试
@@ -975,8 +970,8 @@ export const sdkLogin = async(evt: H3Event) => {
         }
         
         loginSuccess = true;
-        
-        console.log("SDK用户登录成功:", userData.username);
+
+        console.log("SDK用户登录成功", { userId: userData.id });
         
         // // 记录成功的登录
         // try {
@@ -1029,8 +1024,7 @@ export const sdkLogin = async(evt: H3Event) => {
             rechargeUrl: rechargeUrl,
             mallUrl: mallUrl
         };
-        
-        console.log("SDK登录返回数据:", response);
+
         return response;
         
     } catch (e: any) {
@@ -1078,7 +1072,7 @@ export const sdkLogin = async(evt: H3Event) => {
 export const getSubAccountList = async(evt: H3Event) => {
     try {
         const body = await readBody(evt);
-        console.log("获取子账号列表请求:", body);
+        checkTextFields(body, 'z');
         
         const {
             z: username,     // 用户名
@@ -1176,8 +1170,7 @@ export const getSubAccountList = async(evt: H3Event) => {
 export const addSubAccount = async(evt: H3Event) => {
     try {
         const body = await readBody(evt);
-        console.log("添加子账号请求:", body);
-        
+        checkTextFields(body, 'z');
         const {
             z: username,        // 主用户名
             c: gameId,          // 游戏ID
@@ -1332,8 +1325,8 @@ export const addSubAccount = async(evt: H3Event) => {
 export const editSubAccountNickname = async(evt: H3Event) => {
     try {
         const body = await readBody(evt);
-        console.log("编辑子账号昵称请求:", body);
-        
+
+
         const {
             username,           // 主用户名
             gid: gameId,        // 游戏ID
@@ -1447,8 +1440,8 @@ export const editSubAccountNickname = async(evt: H3Event) => {
 export const reportRole = async(evt: H3Event) => {
     try {
         const body = await readBody(evt);
-        console.log("角色上报请求:", body);
-        
+
+
         const {
             z: username,        // 主用户名
             b: gameId,          // 游戏ID
@@ -1618,8 +1611,8 @@ export const reportRole = async(evt: H3Event) => {
 export const updateSubUserWuid = async(evt: H3Event) => {
     try {
         const body = await readBody(evt);
-        console.log("更新子用户wuid请求:", body);
-        
+
+
         const { thirdparty_uid, uid } = body;
         
         // 参数验证
@@ -1766,7 +1759,7 @@ export const updateSubUserWuid = async(evt: H3Event) => {
 export const register = async(evt: H3Event) => {
     try {
         const body = await readBody(evt);
-        console.log("用户注册请求:", body);
+        checkTextFields(body, 'username', 'password');
         
         // 参数验证
         if (!body.username || !body.password) {
@@ -1896,9 +1889,8 @@ export const banUser = async(evt: H3Event) => {
     try {
         const body = await readBody(evt);
         const { user_id, status, admin_id } = body;
-        
-        console.log("封号/解封用户请求:", body);
-        
+
+
         // 参数验证
         if (!user_id || status === undefined) {
             return {

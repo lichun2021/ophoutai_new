@@ -1,3 +1,4 @@
+import { checkTextFields } from '@quantum/shared/server/utils/inputTypes';
 import { readReportPaymentAmounts } from '@quantum/shared/server/utils/reportPaymentAmounts';
 import { H3Event, readBody, readMultipartFormData, createError, defineEventHandler, getQuery, getHeader } from 'h3';
 import * as AdminModel from '../model/admin';
@@ -183,6 +184,7 @@ export const read = async (evt?: H3Event) => {
 export const login = async (evt: H3Event, loginIp: string) => {
     try {
         const body = await readBody(evt);
+        checkTextFields(body, 'name', 'password');
         const name = String(body?.name || '').trim();
         const pwd = String(body?.password || '');
         const admin = await AdminModel.getByName(name);
