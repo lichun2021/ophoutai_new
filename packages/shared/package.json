@@ -5,6 +5,7 @@
   "description": "Shared utilities and models for Quantum Publish platform",
   "exports": {
     "./server/utils/inputTypes": "./server/utils/inputTypes.ts",
+    "./server/utils/sessionKey": "./server/utils/sessionKey.ts",
     "./server/utils/createDirectPromoter": "./server/utils/createDirectPromoter.ts",
     "./server/utils/cardProduct": "./server/utils/cardProduct.ts",
     "./server/utils/cardEntitlements": "./server/utils/cardEntitlements.ts",

@@ -1,5 +1,6 @@
 import { H3Event, getHeader, getCookie, setCookie, createError } from 'h3';
 import jwt from 'jsonwebtoken';
+import { sessionKey } from './sessionKey';
 
 // JWT Payload 类型定义
 export interface JWTPayload {
@@ -11,7 +12,6 @@ export interface JWTPayload {
 }
 
 // JWT 配置
-const JWT_SECRET = process.env.JWT_SECRET!;
 const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '4h';
 // Incident response can revoke an exact userId:iat pair without invalidating
 // a fresh login or sessions belonging to other players.
@@ -25,11 +25,8 @@ const JWT_COOKIE_MAX_AGE = parseInt(process.env.JWT_COOKIE_MAX_AGE || '14400000'
  * @returns JWT token 字符串
  */
 export function signJWT(payload: Omit<JWTPayload, 'iat' | 'exp'>): string {
-  if (!JWT_SECRET) {
-    throw new Error('JWT_SECRET 环境变量未配置');
-  }
-
-  return jwt.sign(payload, JWT_SECRET, {
+  const iat = Math.floor(Date.now() / 1000);
+  return jwt.sign({ ...payload, iat }, sessionKey('JWT_SECRET', iat), {
     expiresIn: JWT_EXPIRES_IN
   });
 }
@@ -41,12 +38,12 @@ export function signJWT(payload: Omit<JWTPayload, 'iat' | 'exp'>): string {
  * @throws 如果 token 无效或过期
  */
 export function verifyJWT(token: string): JWTPayload {
-  if (!JWT_SECRET) {
-    throw new Error('JWT_SECRET 环境变量未配置');
-  }
-
   try {
-    const payload = jwt.verify(token, JWT_SECRET) as JWTPayload;
+    // Unverified time selects a key only. Only the verified payload is trusted.
+    const hint = jwt.decode(token);
+    if (!hint || typeof hint === 'string' || typeof hint.iat !== 'number') throw new Error('无效会话');
+    const payload = jwt.verify(token, sessionKey('JWT_SECRET', hint.iat), { algorithms: ['HS256'] }) as JWTPayload;
+    if (!Number.isSafeInteger(payload.exp)) throw new Error('无效会话');
     if (revokedIssues.has(`${payload.userId}:${payload.iat}`)) {
       throw new Error('登录会话已撤销');
     }

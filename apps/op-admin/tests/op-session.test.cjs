@@ -17,6 +17,9 @@ function load(sourceText, fixtures) {
     const exports = {};
     const loadDependency = id => {
         if (Object.hasOwn(fixtures, id)) return fixtures[id];
+        if (id === './sessionKey' || id === '@quantum/shared/server/utils/sessionKey') {
+            return load(source('../../../packages/shared/server/utils/sessionKey.ts'), {});
+        }
         if (id === 'h3' || id === 'crypto' || id.startsWith('node:')) return require(id);
         throw Error('Unexpected test dependency: ' + id);
     };
@@ -35,6 +38,39 @@ function event(cookie) {
     const res = { setHeader(key, value) { this[key.toLowerCase()] = value; } };
     return h3.createEvent(req, res);
 }
+
+test('切换密钥时玩家和代理的旧会话自然到期，重新登录使用新密钥', t => {
+    const jwt = require(require.resolve('jsonwebtoken', { paths: [path.resolve(__dirname, '../../user-center')] }));
+    const user = load(source('../../../packages/shared/server/utils/jwt.ts'), { jsonwebtoken: { default: jwt } });
+    const agent = load(source('../../agent-admin/server/utils/auth.ts'), { '../config': {}, '../model/apis': {}, qrcode: {} });
+    const random = () => require('node:crypto').randomBytes(32).toString('hex');
+    let now = Math.floor(Date.now() / 1000);
+    t.mock.method(Date, 'now', () => now * 1000);
+    const settings = {
+        JWT_SECRET: random(), ADMIN_SESSION_SECRET: random(),
+        PREVIOUS_JWT_SECRET: random(), PREVIOUS_ADMIN_SESSION_SECRET: random(),
+        SESSION_KEY_SWITCH_AT: String(now + 10),
+    };
+    for (const [name, value] of Object.entries(settings)) {
+        const prior = process.env[name];
+        t.after(() => { if (prior === undefined) delete process.env[name]; else process.env[name] = prior; });
+        process.env[name] = value;
+    }
+    const original = user.signJWT({ userId: 12, username: 'fixture', channelCode: 'test' });
+    const previousAgent = agent.signAdminSession(17);
+    assert.equal(jwt.verify(original, settings.PREVIOUS_JWT_SECRET).userId, 12);
+    now += 10;
+    assert.equal(user.verifyJWT(original).userId, 12);
+    assert.equal(agent.verifyAdminSession(previousAgent).adminId, 17);
+    const fresh = user.refreshJWT(original);
+    const freshAgent = agent.signAdminSession(17);
+    assert.equal(jwt.verify(fresh, settings.JWT_SECRET).userId, 12);
+    now += 4 * 3600 - 10;
+    assert.throws(() => user.verifyJWT(original));
+    assert.equal(agent.verifyAdminSession(previousAgent).ok, false);
+    assert.equal(user.verifyJWT(fresh).userId, 12);
+    assert.equal(agent.verifyAdminSession(freshAgent).adminId, 17);
+});
 
 test('只撤销指定用户和签发时刻，保留其他会话及正常重登', t => {
     const jwt = require(require.resolve('jsonwebtoken', { paths: [path.resolve(__dirname, '../../user-center')] }));
