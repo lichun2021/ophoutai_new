@@ -715,6 +715,20 @@ const getActions = (row) => [
 ];
 // 按 server_id 找到对应区服的 bname 用于 GM 接口
 const getBname = (row) => row.server_id ? String(row.server_id) : '';
+// 从角色记录中解析平台（优先 platform，其次解析 ext 如 {"value":"ios"}）
+const resolveRowPlatform = (row) => {
+  if (row?.platform) return String(row.platform).toLowerCase() === 'ios' ? 'ios' : 'android';
+  if (row?.ext) {
+    try {
+      const parsed = typeof row.ext === 'string' ? JSON.parse(row.ext) : row.ext;
+      const val = parsed?.value ?? parsed?.platform ?? parsed;
+      if (typeof val === 'string' && val.toLowerCase() === 'ios') return 'ios';
+    } catch {
+      if (String(row.ext).toLowerCase().includes('ios')) return 'ios';
+    }
+  }
+  return 'android';
+};
 
 // ===== 封号 =====
 const banModal = ref({ show:false, loading:false, row:null, duration:'', platform:'android', reason:'' });
@@ -724,16 +738,17 @@ const banDurations = [
   { label:'7天', value:604800 }, { label:'30天', value:2592000 },
   { label:'永久', value:315360000 }
 ];
-const openBan = (row) => { banModal.value = { show:true, loading:false, row, duration:'', platform:'android', reason:'' }; };
+const openBan = (row) => { banModal.value = { show:true, loading:false, row, duration:'', platform:resolveRowPlatform(row), reason:'' }; };
 const confirmBan = async () => {
   const { row, duration, platform, reason } = banModal.value;
   if (!row) return;
   banModal.value.loading = true;
   try {
-    await $fetch('/api/gm/ban', {
+    const res = await $fetch('/api/gm/ban', {
       method:'POST', headers:authH(),
       body:{ server:getBname(row), playerId:row.uuid, openId:row.uuid, platform, duration, reason }
     });
+    if (!res?.success) throw new Error(res?.message || '封号失败');
     toast.add({ title:'封号成功', description:`角色 ${row.character_name} 已封号`, color:'green' });
     banModal.value.show = false;
   } catch(e) {
@@ -745,10 +760,11 @@ const confirmBan = async () => {
 const openUnban = async (row) => {
   if (!confirm(`确认解封角色「${row.character_name}」吗？`)) return;
   try {
-    await $fetch('/api/gm/unban', {
+    const res = await $fetch('/api/gm/unban', {
       method:'POST', headers:authH(),
-      body:{ server:getBname(row), playerId:row.uuid, openId:row.uuid, platform:row.platform || 'android' }
+      body:{ server:getBname(row), playerId:row.uuid, openId:row.uuid, platform:resolveRowPlatform(row) }
     });
+    if (!res?.success) throw new Error(res?.message || '解封失败');
     toast.add({ title:'解封成功', description:`角色 ${row.character_name} 已解封`, color:'green' });
   } catch(e) {
     toast.add({ title:'解封失败', description:e.message, color:'red' });
@@ -764,16 +780,17 @@ const muteDurations = [
   { label:'7天', value:604800 }, { label:'30天', value:2592000 },
   { label:'永久', value:0 }
 ];
-const openMute = (row) => { muteModal.value = { show:true, loading:false, row, duration:'', platform:'android', reason:'' }; };
+const openMute = (row) => { muteModal.value = { show:true, loading:false, row, duration:'', platform:resolveRowPlatform(row), reason:'' }; };
 const confirmMute = async () => {
   const { row, duration, platform, reason } = muteModal.value;
   if (!row) return;
   muteModal.value.loading = true;
   try {
-    await $fetch('/api/gm/mute', {
+    const res = await $fetch('/api/gm/mute', {
       method:'POST', headers:authH(),
       body:{ server:getBname(row), playerId:row.uuid, openId:row.uuid, platform, duration, reason }
     });
+    if (!res?.success) throw new Error(res?.message || '禁言失败');
     toast.add({ title:'禁言成功', description:`角色 ${row.character_name} 已禁言`, color:'green' });
     muteModal.value.show = false;
   } catch(e) {
@@ -785,10 +802,11 @@ const confirmMute = async () => {
 const openUnmute = async (row) => {
   if (!confirm(`确认解禁言角色「${row.character_name}」吗？`)) return;
   try {
-    await $fetch('/api/gm/unmute', {
+    const res = await $fetch('/api/gm/unmute', {
       method:'POST', headers:authH(),
-      body:{ server:getBname(row), playerId:row.uuid, openId:row.uuid, platform:row.platform || 'android' }
+      body:{ server:getBname(row), playerId:row.uuid, openId:row.uuid, platform:resolveRowPlatform(row) }
     });
+    if (!res?.success) throw new Error(res?.message || '解禁言失败');
     toast.add({ title:'解禁言成功', description:`角色 ${row.character_name} 已解禁言`, color:'green' });
   } catch(e) {
     toast.add({ title:'解禁言失败', description:e.message, color:'red' });
@@ -799,7 +817,7 @@ const openUnmute = async (row) => {
 const mailModal = ref({ show:false, loading:false, row:null, title:'', content:'', platform:'android', items:[] });
 const openMail  = (row) => {
   selectedPkg.value = undefined;
-  mailModal.value = { show:true, loading:false, row, title:'', content:'', platform:'android', items:[] };
+  mailModal.value = { show:true, loading:false, row, title:'', content:'', platform:resolveRowPlatform(row), items:[] };
 };
 const confirmSendMail = async () => {
   const { row, title, content, platform, items } = mailModal.value;
@@ -808,13 +826,15 @@ const confirmSendMail = async () => {
   const validItems = items.filter(it=>!!it.ItemId&&it.ItemNum>0).map(it=>({ ItemId:it.ItemId, ItemNum:it.ItemNum }));
   mailModal.value.loading = true;
   try {
+    let res;
     if (validItems.length > 0) {
-      await $fetch('/api/gm/send-items', { method:'POST', headers:authH(),
+      res = await $fetch('/api/gm/send-items', { method:'POST', headers:authH(),
         body:{ server:getBname(row), playerId:row.uuid, openId:row.uuid, platform, roleId:row.uuid, title, content, items:validItems } });
     } else {
-      await $fetch('/api/gm/send-mail', { method:'POST', headers:authH(),
+      res = await $fetch('/api/gm/send-mail', { method:'POST', headers:authH(),
         body:{ server:getBname(row), playerId:row.uuid, openId:row.uuid, platform, roleId:row.uuid, title, content } });
     }
+    if (!res?.success) throw new Error(res?.message || '发送失败');
     toast.add({ title:'发送成功', description:`已向角色 ${row.character_name} 发送邮件${validItems.length?`（含${validItems.length}种道具）`:''}`, color:'green' });
     mailModal.value.show = false;
   } catch(e) {

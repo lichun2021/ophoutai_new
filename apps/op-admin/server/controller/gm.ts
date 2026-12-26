@@ -43,7 +43,7 @@ const parsePlatform = (platform: any): Platform => {
   return 'android';
 };
 
-// 根据区服获取玩家名称
+// 根据区服获取玩家名称（优先游戏服库，失败时兜底平台 GameCharacters 表）
 const getPlayerName = async (bname: string, playerId: string): Promise<string | null> => {
   try {
     const rows = await gameDbSql({
@@ -51,7 +51,18 @@ const getPlayerName = async (bname: string, playerId: string): Promise<string | 
       values: [playerId],
       database: bname
     }) as RowDataPacket[];
-    return rows && rows[0] ? (rows[0] as any).name || null : null;
+    if (rows && rows[0] && (rows[0] as any).name) {
+      return (rows[0] as any).name;
+    }
+  } catch {
+    // 游戏服库不可达时走平台库兜底
+  }
+  try {
+    const rows = await sql({
+      query: 'SELECT character_name FROM GameCharacters WHERE uuid = ? ORDER BY last_login_at DESC LIMIT 1',
+      values: [String(playerId)]
+    }) as RowDataPacket[];
+    return rows && rows[0] ? (rows[0] as any).character_name || null : null;
   } catch {
     return null;
   }
@@ -328,6 +339,17 @@ export const unbanPlayer = async (evt: H3Event) => {
         platform: plat
       };
       await client.unbanPlayer(requestPayload);
+
+      // 游戏服解封成功 —— 同步清零本地库 forbidenTime（辅助操作，失败不影响解封成功结果）
+      try {
+        await gameDbSql({
+          query: 'UPDATE player SET forbidenTime = 0 WHERE id = ?',
+          values: [playerId],
+          database: server
+        });
+      } catch (dbErr: any) {
+        console.error('[GM] 解封成功但本地库 forbidenTime 清零失败:', dbErr?.message || dbErr);
+      }
 
       console.log('[GM] Unban success:', { server, playerId });
     const playerName = await getPlayerName(server, playerId);
