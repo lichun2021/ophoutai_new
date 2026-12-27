@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { evaluateBanTiming, formatAccountBanMessage } from '@quantum/shared/banFormat';
 
 export type SubAccountAction = 'list' | 'create' | 'delete' | 'rename';
 export class SubAccountError extends Error {}
@@ -17,8 +18,16 @@ export async function manageSdkSubAccounts(
     const connection = await pool.getConnection();
     try {
         await connection.beginTransaction();
-        const [parents] = await connection.query('SELECT id, status FROM users WHERE id = ? FOR UPDATE', [input.userId]);
-        if (!parents.length || Number(parents[0].status) === 1) throw new SubAccountError('账号不存在或已被封禁');
+        const [parents] = await connection.query('SELECT id, status, ban_reason, ban_until FROM users WHERE id = ? FOR UPDATE', [input.userId]);
+        if (!parents.length) throw new SubAccountError('账号不存在');
+        if (Number(parents[0].status) === 1) {
+            const timing = evaluateBanTiming(parents[0].ban_until, now * 1000);
+            if (timing.isExpired) {
+                await connection.query('UPDATE users SET status = 0, ban_reason = NULL, ban_until = NULL WHERE id = ?', [input.userId]);
+            } else {
+                throw new SubAccountError(formatAccountBanMessage(parents[0].ban_reason, parents[0].ban_until, now * 1000));
+            }
+        }
         const read = async () => {
             const [rows] = await connection.query('SELECT id, username FROM subusers WHERE parent_user_id = ? ORDER BY id ASC FOR UPDATE', [input.userId]);
             return rows as Array<{ id: number; username: string }>;

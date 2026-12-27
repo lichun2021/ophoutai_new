@@ -175,7 +175,27 @@
               <td>{{ row.user_id || '-' }}</td>
               <td><span class="font-medium text-green-600">{{ row.subuser_id || '-' }}</span></td>
               <td>{{ row.username || '-' }}</td>
-              <td><span class="font-medium text-purple-600">{{ row.character_name || '-' }}</span></td>
+              <td>
+                <div class="flex flex-col gap-1">
+                  <span class="font-medium text-purple-600">{{ row.character_name || '-' }}</span>
+                  <div v-if="row.ban_info?.is_banned" class="flex flex-col gap-0.5">
+                    <UBadge
+                      :label="row.ban_info.is_permanent ? '已封禁 · 永久' : `已封禁 · 剩 ${row.ban_info.remaining_text}`"
+                      color="red"
+                      variant="soft"
+                      size="xs"
+                      class="w-fit"
+                    />
+                    <span
+                      v-if="row.ban_info.reason"
+                      class="text-xs text-red-500 max-w-[180px] truncate"
+                      :title="`原因：${row.ban_info.reason}（${row.ban_info.is_permanent ? '永久封禁' : '解封时间：' + row.ban_info.ban_until_text}）`"
+                    >
+                      原因：{{ row.ban_info.reason }}
+                    </span>
+                  </div>
+                </div>
+              </td>
               <td>
                 <span v-if="row.uuid" class="font-mono text-sm cursor-pointer" :title="row.uuid" @click="copyText(row.uuid)">
                   {{ row.uuid.slice(0,8) }}...{{ row.uuid.slice(-4) }}
@@ -751,6 +771,7 @@ const confirmBan = async () => {
     if (!res?.success) throw new Error(res?.message || '封号失败');
     toast.add({ title:'封号成功', description:`角色 ${row.character_name} 已封号`, color:'green' });
     banModal.value.show = false;
+    loadCharacters();
   } catch(e) {
     toast.add({ title:'封号失败', description:e.message, color:'red' });
   } finally { banModal.value.loading = false; }
@@ -766,6 +787,7 @@ const openUnban = async (row) => {
     });
     if (!res?.success) throw new Error(res?.message || '解封失败');
     toast.add({ title:'解封成功', description:`角色 ${row.character_name} 已解封`, color:'green' });
+    loadCharacters();
   } catch(e) {
     toast.add({ title:'解封失败', description:e.message, color:'red' });
   }

@@ -208,6 +208,19 @@
             </div>
           </div>
           
+          <!-- 选中角色封禁状态提醒 -->
+          <div v-if="selectedCharacter?.ban_status?.is_banned" class="character-ban-alert">
+            <div class="character-ban-title">
+              🚫 当前所选角色正处于封禁状态（{{ selectedCharacter.ban_status.is_permanent ? '永久封禁' : `剩余 ${selectedCharacter.ban_status.remaining_text}` }}）
+            </div>
+            <div class="character-ban-desc">
+              封禁原因：{{ selectedCharacter.ban_status.reason || '违反游戏规则' }}
+              <span v-if="!selectedCharacter.ban_status.is_permanent && selectedCharacter.ban_status.ban_until_text">
+                · 预计解封：{{ selectedCharacter.ban_status.ban_until_text }}
+              </span>
+            </div>
+          </div>
+
           <!-- 红色警告提示 -->
           <div class="character-warning">
             <UIcon name="i-heroicons-exclamation-triangle" class="warning-icon" />
@@ -388,6 +401,14 @@
                 @click="ensureCharactersLoaded"
               />
             </div>
+            <div v-if="checkoutCharacter?.ban_status?.is_banned" class="character-ban-alert cart-ban-alert">
+              <div class="character-ban-title">
+                🚫 该角色封禁中（{{ checkoutCharacter.ban_status.is_permanent ? '永久封禁' : `剩余 ${checkoutCharacter.ban_status.remaining_text}` }}）
+              </div>
+              <div class="character-ban-desc">
+                原因：{{ checkoutCharacter.ban_status.reason || '违反游戏规则' }}
+              </div>
+            </div>
             <div v-if="characterSelectOptions.length === 0" class="cart-character-empty">
               暂无可用角色，请先创建游戏角色
             </div>
@@ -449,12 +470,18 @@ const selectedPaymentMethod = ref('ptb');
 
 const characterList = ref([]);
 const characterSelectOptions = computed(() =>
-  characterList.value.map(char => ({
-    value: char.uuid,
-    label: `${char.server_name}-${char.uuid}${char.character_name && char.character_name !== char.uuid ? `-${char.character_name}` : ''} (Lv.${char.character_level || 1})`,
-    subuser_id: char.subuser_id,
-    server_id: char.server_id
-  }))
+  characterList.value.map(char => {
+    const baseLabel = `${char.server_name}-${char.uuid}${char.character_name && char.character_name !== char.uuid ? `-${char.character_name}` : ''} (Lv.${char.character_level || 1})`;
+    const banTag = char.ban_status?.is_banned
+      ? ` [已封禁·${char.ban_status.is_permanent ? '永久' : `剩${char.ban_status.remaining_text}`}]`
+      : '';
+    return {
+      value: char.uuid,
+      label: `${baseLabel}${banTag}`,
+      subuser_id: char.subuser_id,
+      server_id: char.server_id
+    };
+  })
 );
 const selectedCharacterUuid = ref(null);
 const selectedCharacter = computed(() =>
@@ -2603,5 +2630,27 @@ onUnmounted(() => {
   .character-warning .warning-text {
     font-size: 12px;
   }
+}
+
+.character-ban-alert {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #fff1f0;
+  border: 1px solid #ffa39e;
+  color: #a8071a;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.character-ban-alert.cart-ban-alert {
+  margin: 6px 0 8px;
+}
+.character-ban-title {
+  font-weight: 700;
+  color: #cf1322;
+  margin-bottom: 2px;
+}
+.character-ban-desc {
+  word-break: break-word;
 }
 </style> 

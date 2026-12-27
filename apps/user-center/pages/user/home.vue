@@ -42,6 +42,33 @@
       </div>
     </div>
 
+    <!-- 角色封禁提醒（有处于封禁中的角色时置顶展示） -->
+    <div v-if="bannedCharacters.length > 0" class="ban-notice-card">
+      <div class="ban-notice-head">
+        <span class="ban-notice-icon">🚫</span>
+        <div>
+          <h3 class="ban-notice-title">角色封禁提醒</h3>
+          <p class="ban-notice-sub">您名下有 {{ bannedCharacters.length }} 个游戏角色当前处于封禁状态</p>
+        </div>
+      </div>
+      <div class="ban-notice-list">
+        <div v-for="char in bannedCharacters" :key="`${char.server_id}-${char.uuid}`" class="ban-notice-item">
+          <div class="ban-item-top">
+            <span class="ban-item-name">{{ char.character_name || char.uuid }}</span>
+            <span class="ban-item-server">{{ char.server_name || `服务器${char.server_id}` }}</span>
+            <span class="ban-item-tag">{{ char.is_permanent ? '永久封禁' : `剩余 ${char.remaining_text}` }}</span>
+          </div>
+          <div class="ban-item-detail">
+            <p v-if="char.reason"><strong>封禁原因：</strong>{{ char.reason }}</p>
+            <p v-else><strong>封禁原因：</strong>违反游戏规则</p>
+            <p v-if="!char.is_permanent && char.ban_until_text">
+              <strong>预计解封：</strong>{{ char.ban_until_text }}
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- 统计卡片 -->
     <div class="stats-row">
       <div class="stat-card">
@@ -110,6 +137,7 @@ const tips = useTips();
 
 const stats = ref({ totalRecharge: 0, purchaseCount: 0 });
 const recentOrders = ref([]);
+const bannedCharacters = ref([]);
 const refreshing = ref(false);
 
 const formatBalance = (v) => { if (!v) return '0'; return Math.floor(parseFloat(v)).toString(); };
@@ -137,6 +165,7 @@ const loadUserData = async () => {
     const res = await $fetch('/api/client/user/home-stats', { query: { user_id: authStore.userInfo.id } });
     if (res.code === 200) {
       stats.value = { totalRecharge: res.data.totalRecharge || 0, purchaseCount: res.data.purchaseCount || 0 };
+      bannedCharacters.value = Array.isArray(res.data.bannedCharacters) ? res.data.bannedCharacters : [];
       recentOrders.value = (res.data.recentOrders || []).map(r => ({
         id: r.id,
         item_name: r.product_name,
@@ -145,7 +174,7 @@ const loadUserData = async () => {
         created_at: r.created_at
       }));
     }
-  } catch { stats.value = { totalRecharge: 0, purchaseCount: 0 }; recentOrders.value = []; }
+  } catch { stats.value = { totalRecharge: 0, purchaseCount: 0 }; recentOrders.value = []; bannedCharacters.value = []; }
 };
 
 onMounted(async () => {
@@ -237,6 +266,61 @@ onMounted(async () => {
   color: #fff;
 }
 .qa-icon { font-size: 18px; }
+
+/* ============ 角色封禁提醒 ============ */
+.ban-notice-card {
+  background: #fff1f0;
+  border: 1px solid #ffa39e;
+  border-radius: var(--radius-lg);
+  padding: 16px 18px;
+  color: #a8071a;
+}
+.ban-notice-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.ban-notice-icon { font-size: 22px; flex-shrink: 0; }
+.ban-notice-title { margin: 0; font-size: 15px; font-weight: 700; color: #cf1322; }
+.ban-notice-sub { margin: 2px 0 0; font-size: 12px; color: #a8071a; opacity: 0.85; }
+.ban-notice-list { display: flex; flex-direction: column; gap: 10px; }
+.ban-notice-item {
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid rgba(255, 163, 158, 0.7);
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+.ban-item-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.ban-item-name { font-size: 14px; font-weight: 700; color: #262626; }
+.ban-item-server {
+  font-size: 12px;
+  color: #595959;
+  background: #f5f5f5;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+.ban-item-tag {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 700;
+  color: #cf1322;
+  background: #ffccc7;
+  padding: 2px 10px;
+  border-radius: 999px;
+}
+.ban-item-detail {
+  font-size: 13px;
+  line-height: 1.55;
+  color: #595959;
+}
+.ban-item-detail p { margin: 2px 0; word-break: break-word; }
 
 /* ============ 统计行 ============ */
 .stats-row {

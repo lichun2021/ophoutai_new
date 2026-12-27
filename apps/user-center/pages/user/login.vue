@@ -11,6 +11,21 @@
         <p class="logo-sub">登录以管理您的账户</p>
       </div>
 
+      <!-- 封禁 / 登录错误提示 -->
+      <div v-if="error" class="login-alert" :class="{ 'is-banned': isBannedError }">
+        <div class="login-alert-title">
+          <span>{{ isBannedError ? '🚫 账号封禁提示' : '⚠️ 登录失败' }}</span>
+        </div>
+        <p class="login-alert-msg">{{ error }}</p>
+        <div v-if="isBannedError && banDetail" class="login-alert-meta">
+          <div v-if="banDetail.ban_reason">封禁原因：{{ banDetail.ban_reason }}</div>
+          <div>
+            剩余时间：<strong>{{ banDetail.is_permanent ? '永久封禁' : banDetail.remaining_text }}</strong>
+            <span v-if="!banDetail.is_permanent && banDetail.ban_until_text">（解封时间：{{ banDetail.ban_until_text }}）</span>
+          </div>
+        </div>
+      </div>
+
       <!-- 登录表单 -->
       <form class="login-form" @submit.prevent="login">
         <div class="form-field">
@@ -63,6 +78,8 @@ definePageMeta({ layout: 'auth' });
 
 const state = reactive({ username: '', password: '' });
 const error = ref('');
+const isBannedError = ref(false);
+const banDetail = ref(null);
 const loading = ref(false);
 
 const router = useRouter();
@@ -86,6 +103,9 @@ const login = async () => {
     return;
   }
   loading.value = true;
+  error.value = '';
+  isBannedError.value = false;
+  banDetail.value = null;
   try {
     const isResult = await authStore.logInUser(state.username, state.password, tsParam, sigParam);
     if (isResult) {
@@ -94,10 +114,15 @@ const login = async () => {
       const redirect = typeof route.query.redirect === 'string' && route.query.redirect ? route.query.redirect : '/user/home';
       await router.push(redirect);
     } else {
-      tips.error('登录失败，用户名或密码错误');
+      const errMsg = authStore.lastLoginError || '登录失败，用户名或密码错误';
+      error.value = errMsg;
+      isBannedError.value = !!authStore.lastLoginBanned;
+      banDetail.value = authStore.lastLoginBanDetail || null;
+      tips.error(errMsg);
     }
   } catch {
-    tips.error('登录失败，无法连接到服务器');
+    error.value = '登录失败，无法连接到服务器';
+    tips.error(error.value);
   } finally {
     loading.value = false;
   }
@@ -181,6 +206,41 @@ onMounted(() => { checkUrlParams(); });
 }
 
 .login-form { display: flex; flex-direction: column; gap: 20px; }
+
+.login-alert {
+  margin-bottom: 18px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #fff2f0;
+  border: 1px solid #ffccc7;
+  color: #cf1322;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.login-alert.is-banned {
+  background: #fff1f0;
+  border-color: #ffa39e;
+  box-shadow: 0 4px 14px rgba(207, 19, 34, 0.12);
+}
+.login-alert-title {
+  font-weight: 700;
+  font-size: 14px;
+  margin-bottom: 4px;
+}
+.login-alert-msg {
+  margin: 0;
+  word-break: break-word;
+}
+.login-alert-meta {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed rgba(207, 19, 34, 0.25);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: #a8071a;
+}
 
 .form-field { display: flex; flex-direction: column; gap: 8px; }
 .field-label {

@@ -2218,7 +2218,7 @@ const getUsersWithFilters = async (page: number, pageSize: number, filters: any,
         values.push(filters.endDate);
     }
 
-    let query = 'SELECT id, username, iphone, thirdparty_uid, channel_code, game_code, platform_coins, status, created_at FROM users';
+    let query = 'SELECT id, username, iphone, thirdparty_uid, channel_code, game_code, platform_coins, status, ban_reason, ban_until, created_at FROM users';
     if (whereConditions.length > 0) {
         query += ' WHERE ' + whereConditions.join(' AND ');
     }

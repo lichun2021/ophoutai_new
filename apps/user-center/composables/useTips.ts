@@ -12,10 +12,14 @@ export const useTips = () => {
       left: '50%',
       transform: 'translateX(-50%)',
       zIndex: '9999',
-      padding: '12px 24px',
-      borderRadius: '4px',
+      padding: '12px 20px',
+      borderRadius: '8px',
       fontSize: '14px',
       fontWeight: '500',
+      maxWidth: 'min(92vw, 460px)',
+      textAlign: 'center',
+      lineHeight: '1.5',
+      wordBreak: 'break-word',
       color: type === 'success' ? '#52c41a' : '#ff4d4f',
       backgroundColor: type === 'success' ? '#f6ffed' : '#fff2f0',
       border: type === 'success' ? '1px solid #b7eb8f' : '1px solid #ffccc7',
@@ -33,7 +37,7 @@ export const useTips = () => {
       tipElement.style.transform = 'translateX(-50%) translateY(0)';
     });
     
-    // 3秒后移除
+    // 错误提示保留 5 秒，便于阅读完整封禁原因与剩余时长
     setTimeout(() => {
       tipElement.style.opacity = '0';
       tipElement.style.transform = 'translateX(-50%) translateY(-20px)';
@@ -42,7 +46,7 @@ export const useTips = () => {
           document.body.removeChild(tipElement);
         }
       }, 300);
-    }, 3000);
+    }, type === 'error' ? 5000 : 3000);
   };
 
   return {

@@ -967,12 +967,57 @@ export const getUserHomeStats = defineEventHandler(async (event) => {
             values: [user_id],
         });
 
+        // 查询该用户当前处于 GM 封禁中的游戏角色（供首页置顶提醒）
+        let bannedCharacters: any[] = [];
+        try {
+            const GameCharactersModel = await import('../model/gameCharacters');
+            const PlayerBanStatusModel = await import('../model/playerBanStatus');
+            const characters = await GameCharactersModel.findByUserId(user_id);
+            if (characters.length > 0) {
+                const nowMs = Date.now();
+                const banRows = await PlayerBanStatusModel.getActiveBanRowsByPlayerIds(
+                    characters.map(c => c.uuid).filter(Boolean),
+                    nowMs
+                );
+                if (banRows.length > 0) {
+                    const GameServersModel = await import('../model/gameServers');
+                    const bannedPairs = characters
+                        .map(char => ({
+                            char,
+                            ban: PlayerBanStatusModel.resolveCharacterBanFromRows(banRows, char.uuid, char.server_id, nowMs)
+                        }))
+                        .filter(item => !!item.ban);
+
+                    const uniqueServerIds = [...new Set(bannedPairs.map(p => p.char.server_id).filter(Boolean))];
+                    const serverNameMap: Record<number, string> = {};
+                    await Promise.all(uniqueServerIds.map(async (sid) => {
+                        const n = Number(sid);
+                        const gs = (await GameServersModel.getByServerId(n)) || (await GameServersModel.getById(n));
+                        if (gs) serverNameMap[n] = gs.name;
+                    }));
+
+                    bannedCharacters = bannedPairs.map(({ char, ban }) => ({
+                        id: char.id,
+                        uuid: char.uuid,
+                        character_name: char.character_name,
+                        character_level: char.character_level,
+                        server_id: char.server_id,
+                        server_name: serverNameMap[Number(char.server_id)] || char.server_name,
+                        ...ban!
+                    }));
+                }
+            }
+        } catch (banQueryErr) {
+            console.error('获取用户首页角色封禁状态失败:', banQueryErr);
+        }
+
         return {
             code: 200,
             data: {
                 totalRecharge,
                 purchaseCount,
-                recentOrders: recentOrdersResult
+                recentOrders: recentOrdersResult,
+                bannedCharacters
             },
             message: '获取用户统计数据成功'
         };
@@ -1122,13 +1167,21 @@ export const getUserCharacters = defineEventHandler(async (event) => {
 
         // 批量查 gameservers 真实名称（同时尝试 server_id 列和 id 列，兼容两种存储情况）
         const GameServersModel = await import('../model/gameServers');
+        const PlayerBanStatusModel = await import('../model/playerBanStatus');
         const uniqueServerIds = [...new Set(characters.map(c => c.server_id).filter(Boolean))];
         const serverNameMap: Record<number, string> = {};
-        await Promise.all(uniqueServerIds.map(async (sid) => {
-            const n = Number(sid);
-            const gs = (await GameServersModel.getByServerId(n)) || (await GameServersModel.getById(n));
-            if (gs) serverNameMap[n] = gs.name;
-        }));
+        const nowMs = Date.now();
+        const [banRows] = await Promise.all([
+            PlayerBanStatusModel.getActiveBanRowsByPlayerIds(
+                characters.map(c => c.uuid).filter(Boolean),
+                nowMs
+            ),
+            ...uniqueServerIds.map(async (sid) => {
+                const n = Number(sid);
+                const gs = (await GameServersModel.getByServerId(n)) || (await GameServersModel.getById(n));
+                if (gs) serverNameMap[n] = gs.name;
+            })
+        ]);
 
         return {
             code: 200,
@@ -1144,7 +1197,8 @@ export const getUserCharacters = defineEventHandler(async (event) => {
                     server_name: serverNameMap[Number(char.server_id)] || char.server_name,
                     server_id: char.server_id,
                     game_id: char.game_id,
-                    last_login_at: char.last_login_at
+                    last_login_at: char.last_login_at,
+                    ban_status: PlayerBanStatusModel.resolveCharacterBanFromRows(banRows, char.uuid, char.server_id, nowMs)
                 }))
             },
             message: '获取用户角色信息成功'

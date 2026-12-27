@@ -1,6 +1,7 @@
 ﻿import { sql } from '../db';
 import { RowDataPacket } from 'mysql2';
 import * as SubUsersModel from './subUsers';
+import { computeBanUntilMs, evaluateBanTiming, formatAccountBanMessage, normalizeBanReason } from '@quantum/shared/banFormat';
 
 export type User = {
     id?: number;
@@ -12,8 +13,21 @@ export type User = {
     game_code?: string;
     platform_coins?: number;
     status?: number;
+    ban_reason?: string | null;
+    ban_until?: number | null;
     created_at?: string;
 };
+
+export interface ResolvedUserBanStatus {
+    isBanned: boolean;
+    autoUnbanned: boolean;
+    isPermanent: boolean;
+    banReason: string | null;
+    banUntil: number | null;
+    remainingText: string;
+    banUntilText: string;
+    message: string;
+}
 
 
 
@@ -430,8 +444,69 @@ export const updatePlatformCoinsUnified = async (
 
 // ========== 用户状态管理方法 ==========
 
-// 更新用户状态
-export const updateUserStatus = async (user_id: number, status: number): Promise<{ success: boolean; message?: string }> => {
+// 解析用户封禁状态；如限时封禁已到期，自动在库中解封并放行
+export const resolveUserBanStatus = async (
+    userRow: Pick<User, 'id' | 'status' | 'ban_reason' | 'ban_until'>,
+    nowMs: number = Date.now()
+): Promise<ResolvedUserBanStatus> => {
+    const userStatus = parseInt(String(userRow.status ?? '0')) || 0;
+    if (userStatus !== 1) {
+        return {
+            isBanned: false,
+            autoUnbanned: false,
+            isPermanent: false,
+            banReason: null,
+            banUntil: null,
+            remainingText: '',
+            banUntilText: '',
+            message: '',
+        };
+    }
+
+    const timing = evaluateBanTiming(userRow.ban_until, nowMs);
+    if (timing.isExpired) {
+        if (userRow.id) {
+            try {
+                await sql({
+                    query: 'UPDATE users SET status = 0, ban_reason = NULL, ban_until = NULL WHERE id = ? AND status = 1',
+                    values: [userRow.id],
+                });
+                console.log(`[自动解封] 用户ID=${userRow.id} 限时封禁已到期，已自动恢复正常状态`);
+            } catch (err) {
+                console.error(`[自动解封] 更新用户状态失败 userId=${userRow.id}:`, err);
+            }
+        }
+        return {
+            isBanned: false,
+            autoUnbanned: true,
+            isPermanent: false,
+            banReason: null,
+            banUntil: null,
+            remainingText: '',
+            banUntilText: '',
+            message: '',
+        };
+    }
+
+    const cleanReason = normalizeBanReason(userRow.ban_reason) || null;
+    return {
+        isBanned: true,
+        autoUnbanned: false,
+        isPermanent: timing.isPermanent,
+        banReason: cleanReason,
+        banUntil: timing.banUntilMs,
+        remainingText: timing.remainingText,
+        banUntilText: timing.banUntilText,
+        message: formatAccountBanMessage(cleanReason, timing.banUntilMs, nowMs),
+    };
+};
+
+// 更新用户状态（封号时支持记录原因和时长，解封时清空）
+export const updateUserStatus = async (
+    user_id: number,
+    status: number,
+    options?: { reason?: string | null; duration?: number | string | null }
+): Promise<{ success: boolean; message?: string; ban_reason?: string | null; ban_until?: number | null }> => {
     try {
         // 验证状态值
         if (status !== 0 && status !== 1) {
@@ -444,15 +519,32 @@ export const updateUserStatus = async (user_id: number, status: number): Promise
             return { success: false, message: '用户不存在' };
         }
 
-        // 更新用户状态
+        if (status === 1) {
+            const banReason = normalizeBanReason(options?.reason) || null;
+            const banUntil = computeBanUntilMs(options?.duration);
+            await sql({
+                query: 'UPDATE users SET status = 1, ban_reason = ?, ban_until = ? WHERE id = ?',
+                values: [banReason, banUntil, user_id],
+            });
+            return {
+                success: true,
+                message: '用户已封号',
+                ban_reason: banReason,
+                ban_until: banUntil,
+            };
+        }
+
+        // 解封：清空封号原因与到期时间
         await sql({
-            query: 'UPDATE users SET status = ? WHERE id = ?',
-            values: [status, user_id],
+            query: 'UPDATE users SET status = 0, ban_reason = NULL, ban_until = NULL WHERE id = ?',
+            values: [user_id],
         });
 
         return {
             success: true,
-            message: status === 1 ? '用户已封号' : '用户已解封'
+            message: '用户已解封',
+            ban_reason: null,
+            ban_until: null,
         };
     } catch (error) {
         console.error('更新用户状态失败:', error);
@@ -461,7 +553,11 @@ export const updateUserStatus = async (user_id: number, status: number): Promise
 };
 
 // 通过第三方用户ID更新状态
-export const updateUserStatusByThirdpartyUid = async (thirdparty_uid: string, status: number): Promise<{ success: boolean; message?: string }> => {
+export const updateUserStatusByThirdpartyUid = async (
+    thirdparty_uid: string,
+    status: number,
+    options?: { reason?: string | null; duration?: number | string | null }
+): Promise<{ success: boolean; message?: string; ban_reason?: string | null; ban_until?: number | null }> => {
     try {
         // 验证状态值
         if (status !== 0 && status !== 1) {
@@ -474,7 +570,7 @@ export const updateUserStatusByThirdpartyUid = async (thirdparty_uid: string, st
             return { success: false, message: '用户不存在' };
         }
 
-        return await updateUserStatus(user.id!, status);
+        return await updateUserStatus(user.id!, status, options);
     } catch (error) {
         console.error('更新用户状态失败:', error);
         return { success: false, message: '更新用户状态失败' };
@@ -482,10 +578,10 @@ export const updateUserStatusByThirdpartyUid = async (thirdparty_uid: string, st
 };
 
 // 检查用户状态
-export const checkUserStatus = async (user_id: number): Promise<{ isBanned: boolean; status: number }> => {
+export const checkUserStatus = async (user_id: number): Promise<{ isBanned: boolean; status: number; banReason?: string | null; banUntil?: number | null; message?: string }> => {
     try {
         const result = await sql({
-            query: 'SELECT status FROM users WHERE id = ?',
+            query: 'SELECT id, status, ban_reason, ban_until FROM users WHERE id = ?',
             values: [user_id],
         }) as any[];
 
@@ -493,8 +589,14 @@ export const checkUserStatus = async (user_id: number): Promise<{ isBanned: bool
             return { isBanned: false, status: 0 }; // 用户不存在，默认为正常
         }
 
-        const status = parseInt(result[0].status) || 0;
-        return { isBanned: status === 1, status };
+        const resolved = await resolveUserBanStatus(result[0]);
+        return {
+            isBanned: resolved.isBanned,
+            status: resolved.isBanned ? 1 : 0,
+            banReason: resolved.banReason,
+            banUntil: resolved.banUntil,
+            message: resolved.message,
+        };
     } catch (error) {
         console.error('检查用户状态失败:', error);
         return { isBanned: false, status: 0 }; // 出错时默认为正常
@@ -502,10 +604,10 @@ export const checkUserStatus = async (user_id: number): Promise<{ isBanned: bool
 };
 
 // 通过第三方用户ID检查状态
-export const checkUserStatusByThirdpartyUid = async (thirdparty_uid: string): Promise<{ isBanned: boolean; status: number }> => {
+export const checkUserStatusByThirdpartyUid = async (thirdparty_uid: string): Promise<{ isBanned: boolean; status: number; banReason?: string | null; banUntil?: number | null; message?: string }> => {
     try {
         const result = await sql({
-            query: 'SELECT status FROM users WHERE thirdparty_uid = ?',
+            query: 'SELECT id, status, ban_reason, ban_until FROM users WHERE thirdparty_uid = ?',
             values: [thirdparty_uid],
         }) as any[];
 
@@ -513,8 +615,14 @@ export const checkUserStatusByThirdpartyUid = async (thirdparty_uid: string): Pr
             return { isBanned: false, status: 0 }; // 用户不存在，默认为正常
         }
 
-        const status = parseInt(result[0].status) || 0;
-        return { isBanned: status === 1, status };
+        const resolved = await resolveUserBanStatus(result[0]);
+        return {
+            isBanned: resolved.isBanned,
+            status: resolved.isBanned ? 1 : 0,
+            banReason: resolved.banReason,
+            banUntil: resolved.banUntil,
+            message: resolved.message,
+        };
     } catch (error) {
         console.error('检查用户状态失败:', error);
         return { isBanned: false, status: 0 }; // 出错时默认为正常

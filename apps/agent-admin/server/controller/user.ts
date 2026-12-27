@@ -746,10 +746,10 @@ export const userLogin = async(evt: H3Event) => {
             }
         }
         
-        // 检查用户状态
-        const userStatus = parseInt(String(userData.status ?? '0')) || 0;
-        if (userStatus === 1) {
-            console.log("用户登录失败: 用户已被封号");
+        // 检查用户状态（含封禁原因、剩余时长及到期自动解封）
+        const banCheck = await UserModel.resolveUserBanStatus(userData);
+        if (banCheck.isBanned) {
+            console.log("用户登录失败: 用户已被封号", { userId: userData.id, reason: banCheck.banReason, banUntil: banCheck.banUntil });
             
             // 记录被封号用户的登录尝试
             const UserLoginLogsModel = await import('../model/userLoginLogs');
@@ -765,8 +765,23 @@ export const userLogin = async(evt: H3Event) => {
             
             throw createError({
                 status: 403,
-                message: '您的账号已被封号，无法登录',
+                message: banCheck.message,
+                data: {
+                    code: 403,
+                    banned: true,
+                    ban_reason: banCheck.banReason,
+                    ban_until: banCheck.banUntil,
+                    is_permanent: banCheck.isPermanent,
+                    remaining_text: banCheck.remainingText,
+                    ban_until_text: banCheck.banUntilText,
+                    message: banCheck.message
+                }
             });
+        }
+        if (banCheck.autoUnbanned) {
+            userData.status = 0;
+            userData.ban_reason = null;
+            userData.ban_until = null;
         }
         
         loginSuccess = true;
@@ -931,10 +946,10 @@ export const sdkLogin = async(evt: H3Event) => {
         
         const userData = user[0] as User;
         
-        // 检查用户状态
-        const userStatus = parseInt(String(userData.status ?? '0')) || 0;
-        if (userStatus === 1) {
-            console.log("SDK登录失败: 用户已被封号");
+        // 检查用户状态（含封禁原因、剩余时长及到期自动解封）
+        const banCheck = await UserModel.resolveUserBanStatus(userData);
+        if (banCheck.isBanned) {
+            console.log("SDK登录失败: 用户已被封号", { userId: userData.id, reason: banCheck.banReason, banUntil: banCheck.banUntil });
             
             // 记录被封号用户的登录尝试
             try {
@@ -954,7 +969,7 @@ export const sdkLogin = async(evt: H3Event) => {
             
             return {
                 z: -1,
-                x: "您的账号已被封号，无法登录",
+                x: banCheck.message,
                 b: "",
                 c: "",
                 d: "",
@@ -1092,7 +1107,7 @@ export const getSubAccountList = async(evt: H3Event) => {
         
         // 通过用户名查找主用户
         const user = await sql({
-            query: 'SELECT id FROM users WHERE username = ?',
+            query: 'SELECT id, status, ban_reason, ban_until FROM users WHERE username = ?',
             values: [username],
         }) as any[];
         
@@ -1102,6 +1117,20 @@ export const getSubAccountList = async(evt: H3Event) => {
                 code: "0",
                 data: [],
                 msg: "用户不存在",
+                djq: null,
+                ttb: null,
+                discount: null,
+                flb: 0
+            };
+        }
+
+        const banCheck = await UserModel.resolveUserBanStatus(user[0]);
+        if (banCheck.isBanned) {
+            setResponseStatus(evt, 200);
+            return {
+                code: "0",
+                data: [],
+                msg: banCheck.message,
                 djq: null,
                 ttb: null,
                 discount: null,
@@ -1884,7 +1913,7 @@ export const register = async(evt: H3Event) => {
 export const banUser = async(evt: H3Event) => {
     try {
         const body = await readBody(evt);
-        const { user_id, status, admin_id } = body;
+        const { user_id, status, admin_id, reason, duration } = body;
         
         console.log("封号/解封用户请求:", body);
         
@@ -1919,17 +1948,19 @@ export const banUser = async(evt: H3Event) => {
             };
         }
         
-        // 更新用户状态
-        const result = await UserModel.updateUserStatus(user_id, status);
+        // 更新用户状态（含封号原因与到期时间戳）
+        const result = await UserModel.updateUserStatus(user_id, status, { reason, duration });
         
         if (result.success) {
-            console.log(`用户状态更新成功: 用户ID=${user_id}, 状态=${status}, 操作员=${admin.name}`);
+            console.log(`用户状态更新成功: 用户ID=${user_id}, 状态=${status}, 原因=${result.ban_reason || ''}, 到期=${result.ban_until ?? 'null'}, 操作员=${admin.name}`);
             return {
                 status: "success",
                 message: result.message,
                 data: {
                     user_id: user_id,
                     status: status,
+                    ban_reason: result.ban_reason ?? null,
+                    ban_until: result.ban_until ?? null,
                     operator: admin.name
                 }
             };

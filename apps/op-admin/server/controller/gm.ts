@@ -7,6 +7,8 @@ import type { RowDataPacket } from 'mysql2';
 import { listActive, getByIdentifier as getGameServerByIdentifier, getByWorldId } from '../model/gameServers';
 import { insertGmOperationLog } from '../model/gmOperationLogs';
 import { upsertMuteStatus, removeMuteStatus } from '../model/playerMuteStatus';
+import { upsertBanStatus, removeBanStatus } from '../model/playerBanStatus';
+import { computeBanUntilMs } from '@quantum/shared/banFormat';
 import { gameDbSql, checkGameDatabase } from '../db/gameDb';
 import { sql } from '../db';
 import { getItemConfig } from '../utils/itemConfig';
@@ -265,6 +267,22 @@ export const banPlayer = async (evt: H3Event) => {
       };
     }
 
+    // 游戏服封号成功 —— 写入平台库 player_ban_status（供玩家在用户中心及后台查看封禁原因与剩余时长）
+    const banUntil = computeBanUntilMs(duration);
+    try {
+      await upsertBanStatus({
+        server,
+        player_id: String(playerId),
+        open_id: String(openId),
+        platform: String(platform ?? ''),
+        ban_until: banUntil,
+        reason: String(reason ?? ''),
+        banned_by: admin?.id ?? null,
+      });
+    } catch (banStateErr: any) {
+      console.error('[GM] 封号成功但写入 player_ban_status 失败:', banStateErr?.message || banStateErr);
+    }
+
     // 游戏服封号成功 —— 更新本地库 forbidenTime（辅助操作，失败不影响封号成功结果）
     const forbidenTime = Date.now() + Number(duration) * 1000;
     try {
@@ -339,6 +357,13 @@ export const unbanPlayer = async (evt: H3Event) => {
         platform: plat
       };
       await client.unbanPlayer(requestPayload);
+
+      // 游戏服解封成功 —— 清理平台库 player_ban_status
+      try {
+        await removeBanStatus(server, String(playerId));
+      } catch (banStateErr: any) {
+        console.error('[GM] 解封成功但清理 player_ban_status 失败:', banStateErr?.message || banStateErr);
+      }
 
       // 游戏服解封成功 —— 同步清零本地库 forbidenTime（辅助操作，失败不影响解封成功结果）
       try {

@@ -212,13 +212,19 @@
         </template>
 
         <template #status-data="{ row }">
-          <div class="flex items-center justify-center gap-2">
+          <div class="flex flex-col items-center justify-center gap-1">
             <UBadge 
-              :label="getStatusText(row.status)"
-              :color="getStatusColor(row.status)"
+              :label="getRowStatusText(row)"
+              :color="getRowStatusColor(row)"
               variant="soft"
               size="sm"
             />
+            <template v-if="isRowEffectivelyBanned(row)">
+              <span class="text-xs text-red-600 font-medium">{{ getRowBanRemainingText(row) }}</span>
+              <span v-if="row.ban_reason" class="text-xs text-gray-500 max-w-[180px] truncate" :title="row.ban_reason">
+                原因：{{ row.ban_reason }}
+              </span>
+            </template>
           </div>
         </template>
 
@@ -232,8 +238,8 @@
         <template #actions-data="{ row }">
           <div class="flex items-center justify-center gap-2">
             <UButton
-              v-if="canBanUser && row.status !== 1"
-              @click="confirmBanUser(row)"
+              v-if="canBanUser && !isRowEffectivelyBanned(row)"
+              @click="openBanModal(row)"
               color="red"
               variant="ghost"
               size="xs"
@@ -243,7 +249,7 @@
               封号
             </UButton>
             <UButton
-              v-if="canBanUser && row.status === 1"
+              v-if="canBanUser && isRowEffectivelyBanned(row)"
               @click="confirmUnbanUser(row)"
               color="green"
               variant="ghost"
@@ -312,6 +318,53 @@
     <!-- 通知 -->
     <UNotifications />
 
+    <!-- 封号弹窗 -->
+    <UModal v-model="banModal.show">
+      <UCard>
+        <template #header>
+          <div class="flex items-center gap-2">
+            <UIcon name="i-heroicons-no-symbol" class="w-5 h-5 text-red-600" />
+            <h3 class="text-base font-semibold">封号操作</h3>
+          </div>
+        </template>
+        <div class="space-y-4">
+          <div class="p-3 bg-gray-50 rounded-lg text-sm flex flex-wrap gap-x-6 gap-y-1">
+            <div>用户ID：<span class="font-medium">{{ banModal.user?.id }}</span></div>
+            <div>用户名：<span class="font-medium">{{ banModal.user?.username || '-' }}</span></div>
+          </div>
+          <UFormGroup label="封禁时长" required>
+            <USelect
+              v-model="banModal.duration"
+              :options="banDurationOptions"
+              option-attribute="label"
+              value-attribute="value"
+            />
+          </UFormGroup>
+          <UFormGroup label="封禁原因" required help="原因与剩余时长将在玩家登录游戏或用户中心时展示">
+            <UTextarea
+              v-model="banModal.reason"
+              placeholder="请输入封禁原因（如：使用第三方外挂、恶意刷单等）"
+              :rows="3"
+              maxlength="500"
+            />
+          </UFormGroup>
+        </div>
+        <template #footer>
+          <div class="flex justify-end gap-2">
+            <UButton variant="ghost" @click="banModal.show = false">取消</UButton>
+            <UButton
+              color="red"
+              :loading="banModal.loading"
+              :disabled="!banModal.reason.trim()"
+              @click="submitBanUser"
+            >
+              确认封号
+            </UButton>
+          </div>
+        </template>
+      </UCard>
+    </UModal>
+
     <!-- 修改密码弹窗 -->
     <UModal v-model="showChangePassword">
       <UCard>
@@ -341,6 +394,7 @@
 import { ref, onMounted, reactive, computed, watch } from 'vue';
 import { useAuthStore } from '~/store/auth';
 import { useToast } from '#imports';
+import { ACCOUNT_BAN_DURATION_OPTIONS, evaluateBanTiming } from '@quantum/shared/banFormat';
 
 // 页面元数据
 definePageMeta({
@@ -376,6 +430,14 @@ const users = ref([]);
 const showChangePassword = ref(false);
 const changePwdForm = ref({ user_id: null, new_password: '' });
 const changePwdLoading = ref(false);
+const banDurationOptions = ACCOUNT_BAN_DURATION_OPTIONS.map(o => ({ label: o.label, value: o.value }));
+const banModal = ref({
+  show: false,
+  loading: false,
+  user: null,
+  duration: 0,
+  reason: ''
+});
 
 // 今日统计数据
 const todayStats = ref({
@@ -802,7 +864,9 @@ const exportUsers = async () => {
         
         '渠道代码': item.channel_code || '-',
         '平台币': item.platform_coins || 0,
-        '用户状态': getStatusText(item.status),
+        '用户状态': getRowStatusText(item),
+        '封禁原因': isRowEffectivelyBanned(item) ? (item.ban_reason || '-') : '-',
+        '封禁剩余/到期': isRowEffectivelyBanned(item) ? getRowBanRemainingText(item) : '-',
         '注册时间': formatDateTime(item.created_at)
       }));
 
@@ -858,11 +922,41 @@ const exportUsers = async () => {
   }
 };
 
-// 确认封号
-const confirmBanUser = (user) => {
-  if (confirm(`确定要封号用户 "${user.username}" 吗？封号后该用户将无法登录系统。`)) {
-    banUser(user);
-  }
+// 判断该用户当前是否处于有效封禁状态（已过期的限时封禁视为已恢复）
+const isRowEffectivelyBanned = (row) => {
+  if ((parseInt(row?.status) || 0) !== 1) return false;
+  const timing = evaluateBanTiming(row?.ban_until);
+  return !timing.isExpired;
+};
+
+const getRowStatusText = (row) => {
+  if ((parseInt(row?.status) || 0) !== 1) return '正常';
+  const timing = evaluateBanTiming(row?.ban_until);
+  return timing.isExpired ? '已到期' : '已封号';
+};
+
+const getRowStatusColor = (row) => {
+  if ((parseInt(row?.status) || 0) !== 1) return 'green';
+  const timing = evaluateBanTiming(row?.ban_until);
+  return timing.isExpired ? 'amber' : 'red';
+};
+
+const getRowBanRemainingText = (row) => {
+  const timing = evaluateBanTiming(row?.ban_until);
+  if (timing.isPermanent) return '永久封禁';
+  if (timing.isExpired) return '已到期';
+  return `剩余 ${timing.remainingText}`;
+};
+
+// 打开封号弹窗
+const openBanModal = (user) => {
+  banModal.value = {
+    show: true,
+    loading: false,
+    user,
+    duration: 0,
+    reason: ''
+  };
 };
 
 // 确认解封
@@ -872,32 +966,44 @@ const confirmUnbanUser = (user) => {
   }
 };
 
-// 封号用户
-const banUser = async (user) => {
+// 提交封号
+const submitBanUser = async () => {
+  const user = banModal.value.user;
+  if (!user) return;
+  const reason = banModal.value.reason.trim();
+  if (!reason) {
+    toast.add({ title: '请填写封禁原因', color: 'amber' });
+    return;
+  }
   try {
+    banModal.value.loading = true;
     actionLoading.value = user.id;
-    
+
     const response = await $fetch('/api/user/ban', {
       method: 'POST',
       body: {
         user_id: user.id,
         status: 1, // 封号
+        duration: Number(banModal.value.duration) || 0,
+        reason,
         admin_id: authStore.id
       }
     });
-    
+
     if (response.status === 'success') {
-      // 更新本地数据
       const userIndex = users.value.findIndex(u => u.id === user.id);
       if (userIndex !== -1) {
         users.value[userIndex].status = 1;
+        users.value[userIndex].ban_reason = response.data?.ban_reason ?? reason;
+        users.value[userIndex].ban_until = response.data?.ban_until ?? 0;
       }
-      
+
       toast.add({
         title: '封号成功',
         description: `用户 "${user.username}" 已被封号`,
         color: 'red'
       });
+      banModal.value.show = false;
     } else {
       throw new Error(response.message || '封号失败');
     }
@@ -909,6 +1015,7 @@ const banUser = async (user) => {
       color: 'red'
     });
   } finally {
+    banModal.value.loading = false;
     actionLoading.value = null;
   }
 };
@@ -932,6 +1039,8 @@ const unbanUser = async (user) => {
       const userIndex = users.value.findIndex(u => u.id === user.id);
       if (userIndex !== -1) {
         users.value[userIndex].status = 0;
+        users.value[userIndex].ban_reason = null;
+        users.value[userIndex].ban_until = null;
       }
       
       toast.add({

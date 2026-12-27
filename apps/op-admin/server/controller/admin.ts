@@ -2273,7 +2273,7 @@ const getUsersWithFilters = async (page: number, pageSize: number, filters: any,
         values.push(filters.endDate);
     }
     
-    let query = 'SELECT id, username, iphone, thirdparty_uid, channel_code, game_code, platform_coins, status, created_at FROM users';
+    let query = 'SELECT id, username, iphone, thirdparty_uid, channel_code, game_code, platform_coins, status, ban_reason, ban_until, created_at FROM users';
     if (whereConditions.length > 0) {
         query += ' WHERE ' + whereConditions.join(' AND ');
     }
@@ -3295,7 +3295,23 @@ const getGameCharactersWithFilters = async (page: number, pageSize: number, filt
     const result = await sql({
         query: query,
         values: values,
-    });
+    }) as any[];
+
+    if (result && result.length > 0) {
+        try {
+            const { getActiveBanRowsByPlayerIds, resolveCharacterBanFromRows } = await import('../model/playerBanStatus');
+            const nowMs = Date.now();
+            const banRows = await getActiveBanRowsByPlayerIds(
+                result.map((r: any) => r.uuid).filter(Boolean),
+                nowMs
+            );
+            for (const row of result) {
+                row.ban_info = resolveCharacterBanFromRows(banRows, row.uuid, row.server_id, nowMs);
+            }
+        } catch (banErr) {
+            console.error('[getGameCharactersWithFilters] 查询角色封禁状态失败:', banErr);
+        }
+    }
     
     return result;
 };

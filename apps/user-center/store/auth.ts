@@ -13,6 +13,9 @@ export const useAuthStore = defineStore('auth', {
     isUser: false, // 是否为普通用户
     userInfo: null as any, // 用户详细信息
     platformCoins: 0,   // 独立顶层字段，保证响应式追踪
+    lastLoginError: '',
+    lastLoginBanned: false,
+    lastLoginBanDetail: null as any,
   }),
   // setup() {
   //   const store = useAuthStore();
@@ -47,11 +50,15 @@ export const useAuthStore = defineStore('auth', {
       }
     },
     async logInUser(username: string, password: string, ts?: string | number, sig?: string) {
+      this.lastLoginError = '';
+      this.lastLoginBanned = false;
+      this.lastLoginBanDetail = null;
       try {
         console.log('🚀 开始用户登录请求...');
         
         if (!username) {
           console.log('❌ 用户名为空');
+          this.lastLoginError = '请输入用户名';
           return false;
         }
         
@@ -62,6 +69,7 @@ export const useAuthStore = defineStore('auth', {
         } else {
           if (!password) {
             console.log('❌ 缺少密码或签名');
+            this.lastLoginError = '请输入密码';
             return false;
           }
           body.password = password;
@@ -73,6 +81,7 @@ export const useAuthStore = defineStore('auth', {
         // 检查响应是否有效
         if (!response) {
           console.log('❌ 响应为空');
+          this.lastLoginError = '服务器未返回有效数据';
           return false;
         }
         
@@ -111,17 +120,18 @@ export const useAuthStore = defineStore('auth', {
           return true;
         } else {
           console.log('❌ 响应数据格式错误或登录失败:', response);
+          this.lastLoginError = response?.message || '登录失败，用户名或密码错误';
           return false;
         }
       } catch (error: any) {
           console.error('💥 用户登录异常:', error);
-          console.error('错误详情:', {
-            message: error?.message,
-            stack: error?.stack,
-            name: error?.name,
-            data: error?.data
-          });
+          const payload = error?.data?.data || error?.data || null;
+          const serverMsg = payload?.message || error?.data?.message || error?.statusMessage || '';
+          const statusCode = error?.statusCode || error?.response?.status || error?.data?.statusCode || 0;
           this.clearAuthState();
+          this.lastLoginError = serverMsg || '登录失败，用户名或密码错误';
+          this.lastLoginBanned = Boolean(payload?.banned || statusCode === 403);
+          this.lastLoginBanDetail = payload?.banned ? payload : null;
           // 不重新抛出错误，而是返回false让上层正常处理
           return false;
         }

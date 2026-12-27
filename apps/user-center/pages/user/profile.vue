@@ -55,6 +55,44 @@
       </div>
     </div>
 
+    <!-- 我的游戏角色与封禁状态 -->
+    <div class="characters-card">
+      <div class="card-head">
+        <h3 class="card-title">我的游戏角色</h3>
+        <span class="char-count">{{ characters.length }} 个角色</span>
+      </div>
+      <div v-if="charactersLoading" class="char-empty">正在加载角色信息...</div>
+      <div v-else-if="characters.length === 0" class="char-empty">暂无游戏角色记录</div>
+      <div v-else class="char-list">
+        <div
+          v-for="char in characters"
+          :key="`${char.server_id}-${char.uuid}`"
+          class="char-item"
+          :class="{ 'is-banned': char.ban_status?.is_banned }"
+        >
+          <div class="char-main">
+            <div class="char-title-row">
+              <span class="char-name">{{ char.character_name || char.uuid }}</span>
+              <span class="char-meta">{{ char.server_name || `服务器${char.server_id}` }} · Lv.{{ char.character_level || 1 }}</span>
+            </div>
+            <span v-if="char.ban_status?.is_banned" class="char-status-pill banned">
+              {{ char.ban_status.is_permanent ? '永久封禁' : `封禁中 · 剩 ${char.ban_status.remaining_text}` }}
+            </span>
+            <span v-else class="char-status-pill normal">正常</span>
+          </div>
+          <div v-if="char.ban_status?.is_banned" class="char-ban-box">
+            <div><strong>封禁原因：</strong>{{ char.ban_status.reason || '违反游戏规则' }}</div>
+            <div>
+              <strong>剩余时间：</strong>{{ char.ban_status.is_permanent ? '永久封禁' : char.ban_status.remaining_text }}
+              <span v-if="!char.ban_status.is_permanent && char.ban_status.ban_until_text">
+                （解封时间：{{ char.ban_status.ban_until_text }}）
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- 快捷操作 -->
     <div class="actions-card">
       <h3 class="card-title">快捷操作</h3>
@@ -92,6 +130,8 @@ const authStore = useAuthStore();
 const tips = useTips();
 
 const userStats = ref<{ total_recharge?: number; total_purchases?: number }>({});
+const characters = ref<any[]>([]);
+const charactersLoading = ref(false);
 const loading = ref(false);
 const showFeatureNotReady = ref(false);
 const featureMessage = ref('');
@@ -122,7 +162,23 @@ const goToRecharge = () => router.push('/user/cashier');
 const goToGiftShop = () => router.push('/user/mall');
 const viewOrders = () => router.push('/user/orders');
 
-onMounted(() => { authStore.init(); fetchUserStats(); });
+const fetchUserCharacters = async () => {
+  charactersLoading.value = true;
+  try {
+    const userId = authStore.userInfo?.id || authStore.id;
+    if (!userId) return;
+    const res = await $fetch('/api/client/getUserCharacters', { query: { user_id: userId } }) as any;
+    if (res?.code === 200 && Array.isArray(res?.data?.characters)) {
+      characters.value = res.data.characters;
+    }
+  } catch (error) {
+    console.error('获取角色列表出错:', error);
+  } finally {
+    charactersLoading.value = false;
+  }
+};
+
+onMounted(() => { authStore.init(); fetchUserStats(); fetchUserCharacters(); });
 </script>
 
 <style scoped>
@@ -177,6 +233,63 @@ onMounted(() => { authStore.init(); fetchUserStats(); });
 .stat-value { margin: 0; font-size: 20px; font-weight: 800; }
 .stat-primary .stat-value { color: #fff; }
 .stat-value small { font-size: 12px; font-weight: 500; margin-left: 2px; }
+
+/* ============ 我的游戏角色 ============ */
+.characters-card {
+  background: var(--surface-container);
+  border-radius: var(--radius-lg);
+  padding: 20px;
+}
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+.card-head .card-title { margin: 0; }
+.char-count { font-size: 12px; color: var(--on-surface-variant); }
+.char-empty { font-size: 13px; color: var(--on-surface-variant); text-align: center; padding: 16px 0; }
+.char-list { display: flex; flex-direction: column; gap: 10px; }
+.char-item {
+  background: var(--surface-container-low);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  border: 1px solid transparent;
+}
+.char-item.is-banned {
+  background: #fff1f0;
+  border-color: #ffa39e;
+}
+.char-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.char-title-row { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.char-name { font-size: 14px; font-weight: 700; color: var(--on-surface); }
+.char-meta { font-size: 12px; color: var(--on-surface-variant); }
+.char-status-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 10px;
+  border-radius: 999px;
+}
+.char-status-pill.normal { background: rgba(82, 196, 26, 0.14); color: #389e0d; }
+.char-status-pill.banned { background: #ffccc7; color: #cf1322; }
+.char-ban-box {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed rgba(207, 19, 34, 0.25);
+  font-size: 12px;
+  line-height: 1.55;
+  color: #a8071a;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  word-break: break-word;
+}
 
 /* ============ 操作卡片 ============ */
 .actions-card {
