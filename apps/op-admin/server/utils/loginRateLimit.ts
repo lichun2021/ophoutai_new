@@ -9,8 +9,7 @@ import { getRedisCluster } from './redis-cluster';
  *   3. IP 黑名单：一个 IP 触发“IP 失败锁”累计达到 3 次（即反复撞库），升级为 24 小时黑名单，
  *      guard 层最先检查，命中直接 403，不进入业务逻辑。
  *
- * 防撞库加固：请求被 IP 失败锁拦截时（账号锁尚未触发），仍对该请求的用户名累计一次账号失败计数，
- *   使被撞的账号更快达到阈值被账号锁锁死（攻击者换 IP 也登不进这些账号）。
+ * 只有密码校验失败才增加账号计数，限流拦截不能代替凭证校验。
  *
  * 登录成功后：清除该 IP / 账号的失败计数与失败锁（不再限制同一 IP 重复登录）。
  *
@@ -170,23 +169,6 @@ export async function checkLoginLimits(ip: string, username: string): Promise<Lo
 }
 
 /**
- * 累加账号失败计数（私有）：10 分钟窗口内累计 10 次即锁定 30 分钟。
- * 抽出供 recordLoginFailure（凭证错误）与防撞库加固（IP 锁拦截时）复用。
- */
-async function incrAccountFailure(redis: any, acct: string): Promise<void> {
-  if (!acct) return;
-  const acctCnt = await redis.incr(acctFailCntKey(acct));
-  if (acctCnt === 1) {
-    await redis.expire(acctFailCntKey(acct), ACCT_FAIL_WINDOW);
-  }
-  if (acctCnt >= ACCT_FAIL_THRESHOLD) {
-    await redis.set(acctFailLockKey(acct), '1', 'EX', ACCT_FAIL_LOCK_TTL);
-    await redis.del(acctFailCntKey(acct));
-    console.warn(`[登录限流] 账号 ${acct} 10 分钟内失败 ${acctCnt} 次，锁定 30 分钟`);
-  }
-}
-
-/**
  * 凭证错误后累加失败计数，达到阈值则写入 30 分钟锁。
  * 仅在“账号或密码错误”（用户未找到）分支调用，不用于封号/系统异常等非凭证失败。
  * Redis 异常时 fail-open（忽略）。
@@ -222,28 +204,18 @@ export async function recordLoginFailure(ip: string, username: string): Promise<
       }
     }
 
-    // 账号失败计数
-    await incrAccountFailure(redis, acct);
+    if (acct) {
+      const acctCnt = await redis.incr(acctFailCntKey(acct));
+      if (acctCnt === 1) await redis.expire(acctFailCntKey(acct), ACCT_FAIL_WINDOW);
+      if (acctCnt >= ACCT_FAIL_THRESHOLD) {
+        await redis.set(acctFailLockKey(acct), '1', 'EX', ACCT_FAIL_LOCK_TTL, 'NX');
+        await redis.del(acctFailCntKey(acct));
+        console.warn(`[登录限流] 账号 ${acct} 10 分钟内失败 ${acctCnt} 次，锁定 30 分钟`);
+      }
+    }
   } catch (e: any) {
     // Redis 不可用：不阻断登录失败响应本身
     console.warn(`[登录限流] 记录失败计数 Redis 异常，已忽略: ${e?.message || e}`);
-  }
-}
-
-/**
- * 防撞库加固：请求被 IP 失败锁拦截（账号锁尚未触发）时，仍对该请求的用户名累计一次账号失败计数。
- * 使被撞的账号更快达到阈值被账号锁锁死——攻击者换 IP 也登不进这些账号。
- * 仅累计账号维度（IP 维度已在 recordLoginFailure 处理，此处不重复）。
- * Redis 异常时 fail-open（忽略）。
- */
-export async function incrementAccountFailure(username: string): Promise<void> {
-  const acct = normalizeUsername(username);
-  if (!acct) return;
-  try {
-    const redis = getRedisCluster();
-    await incrAccountFailure(redis, acct);
-  } catch (e: any) {
-    console.warn(`[登录限流] 防撞库账号计数 Redis 异常，已忽略: ${e?.message || e}`);
   }
 }
 

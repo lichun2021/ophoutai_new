@@ -13,7 +13,6 @@ import {
   checkGlobalBlacklist,
   checkIpBlacklist,
   checkLoginLimits,
-  incrementAccountFailure,
   checkXiaohaoRateLimit,
   banIpTemporarily,
   CLIENT_BAN_TTL
@@ -197,8 +196,7 @@ const withSignAndLogging = (handler: Function, apiName: string) => withLogging(w
 /**
  * 登录限流守卫（最外层）：在签名校验与详细访问日志之前预检 IP/账号失败锁。
  * 命中限流时只输出一行精简日志并直接返回 429，避免被刷时产生大量 [IN]/[OUT] 详细日志。
- * 防撞库加固：被 IP 失败锁拦截（账号锁未触发）时，仍累计该用户名的账号失败计数，
- *   使被撞账号更快达到阈值被账号锁锁死（攻击者换 IP 也登不进这些账号）。
+ * 预检只读，账号失败次数由实际校验密码的分支记录。
  * readBody 会把解析结果缓存到 event.node.req，下游 withLogging / sdkLogin 再次调用时会命中缓存，不会报“body 已消费”。
  */
 const withLoginRateGuard = (handler: Function) => {
@@ -206,11 +204,8 @@ const withLoginRateGuard = (handler: Function) => {
     try {
       const headers = getHeaders(event) as Record<string, string>;
       const ip = getClientIp(headers);
-      let username = '';
-      try {
-        const body = await readBody(event);
-        username = (body as any)?.z || '';
-      } catch { /* 无 body 也按空用户名预检（仅 IP 维度） */ }
+      const body = await readBody(event).catch(() => null);
+      const username = typeof body?.z === 'string' ? body.z : '';
 
       // 0. 全局永久黑名单（所有接口统一检查，命中带原因）
       const gbl = await checkGlobalBlacklist(ip);
@@ -246,16 +241,22 @@ const withLoginRateGuard = (handler: Function) => {
         };
       }
 
+      // 12 月 26 日的批量请求同时缺失游戏和设备标识。保留其他旧客户端的可选字段兼容性。
+      const missing = (value: unknown) => value == null || (typeof value === 'string' && !value.trim());
+      if (/^okhttp\/4\.9\.3(?:\s|$)/i.test(headers['user-agent'] || '') && missing(body?.d) && missing(body?.e)) {
+        setResponseStatus(event, 403);
+        console.warn('[登录防护] 拦截缺少游戏和设备标识的异常 SDK 请求');
+        return {
+          z: -1, x: '缺少游戏和设备信息，请更新客户端后重试',
+          b: '', c: '', d: '', sid: '', e: Date.now().toString()
+        };
+      }
+
       // 2. 检查 IP/账号失败锁
       const limit = await checkLoginLimits(ip, username);
       if (limit.locked) {
         setResponseStatus(event, 429);
         console.warn(`[限流] POST /sdkapi/login/dologin IP=${ip} 用户名=${username || '-'} 命中${limit.reason || '限流'}[${limit.message || ''}]，剩余 ${limit.retryAfter}s`);
-
-        // 防撞库：若仅被 IP 失败锁拦截（账号锁未触发），累计该用户名的账号失败计数
-        if (limit.reason === 'ip_fail' && username) {
-          await incrementAccountFailure(username);
-        }
 
         return {
           z: -1,

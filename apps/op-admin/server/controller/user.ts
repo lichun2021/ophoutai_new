@@ -806,8 +806,8 @@ export const userLogin = async (evt: H3Event) => {
 
         loginSuccess = true;
 
-        // 登录成功：清除该 IP / 账号的失败计数与失败锁
-        if (username) {
+        // 免密链接不验证请求中的用户名，不能据此清除密码失败计数。
+        if (password && username) {
             await recordLoginSuccess(ipAddress, username);
         }
 
