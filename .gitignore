@@ -41,3 +41,4 @@ ecosystem.config.local.js
 *.backup.*
 *.zip
 scripts/id_ed25519*
+/outputs
