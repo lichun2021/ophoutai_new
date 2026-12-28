@@ -55,3 +55,4 @@ monitor_attack.sh
 monitor_online_players.sh
 monitor_online_status.sh
 upload_scripts.sh
+/outputs
