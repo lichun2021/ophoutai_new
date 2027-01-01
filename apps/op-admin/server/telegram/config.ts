@@ -2,8 +2,12 @@
 export interface TelegramBotConfig {
     botToken: string;
     enabled: boolean;
-    apiRoot?: string; // API 域名
+    apiRoot?: string; // 主 API 域名
+    fallbackApiRoot?: string; // 备用加速域名
 }
+
+export const DEFAULT_TELEGRAM_API_ROOT = 'https://api.telegram.org';
+export const DEFAULT_TELEGRAM_FALLBACK_API_ROOT = 'https://black-tooth-5408.3848885926.workers.dev';
 
 // 基础配置（静态）
 export const telegramConfig: TelegramBotConfig = {
@@ -13,9 +17,18 @@ export const telegramConfig: TelegramBotConfig = {
     // 是否启用机器人
     enabled: process.env.TELEGRAM_BOT_ENABLED !== 'false', // 默认启用
     
-    // API 加速域名
-    apiRoot: 'https://black-tooth-5408.3848885926.workers.dev'
+    // 主 API 域名：优先直连官方（实测比 Worker 更快更稳），失败时自动回退到备用加速域名
+    apiRoot: (process.env.TELEGRAM_API_ROOT || DEFAULT_TELEGRAM_API_ROOT).trim().replace(/\/+$/, ''),
+    fallbackApiRoot: (process.env.TELEGRAM_API_FALLBACK_ROOT || DEFAULT_TELEGRAM_FALLBACK_API_ROOT).trim().replace(/\/+$/, '')
 };
+
+/** 返回去重后的 Telegram API 域名候选列表（主域名优先，备用域名兜底） */
+export function getTelegramApiRoots(cfg: Pick<TelegramBotConfig, 'apiRoot' | 'fallbackApiRoot'> = telegramConfig): string[] {
+    const roots = [cfg.apiRoot, cfg.fallbackApiRoot, DEFAULT_TELEGRAM_API_ROOT]
+        .map(v => String(v || '').trim().replace(/\/+$/, ''))
+        .filter(Boolean);
+    return Array.from(new Set(roots));
+}
 
 /**
  * 动态读取 Telegram 权限配置（支持热更新）

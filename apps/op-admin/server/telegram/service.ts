@@ -19,29 +19,30 @@ const getTodayRange = () => {
     return { todayStart, todayEnd, dateStr: `${year}-${month}-${day}` };
 };
 
-import { getChinaDateString } from '../utils/timezone';
+import { getChinaDayRange } from '../utils/timezone';
+export { getChinaDayRange };
 
 /**
  * 获取今日综合统计数据
  */
 export const getTodayStats = async () => {
-    const today = getChinaDateString();
+    const { dateStr: today, dayStart, nextDayStart } = getChinaDayRange();
     
-    // 查询今日充值数据（与后台逻辑一致：payment_status = 3 表示成功，排除平台币支付）
+    // 查询今日充值数据（半开区间命中 idx_created_at 索引；payment_status = 3 表示成功，排除平台币支付）
     const rechargeQuery = `
         SELECT 
             COUNT(*) as total_orders,
             COUNT(DISTINCT user_id) as unique_users,
-            SUM(CASE WHEN payment_status = 3 THEN amount ELSE 0 END) as success_amount,
-            SUM(CASE WHEN payment_status = 3 THEN 1 ELSE 0 END) as success_orders
+            COALESCE(SUM(CASE WHEN payment_status = 3 THEN amount ELSE 0 END), 0) as success_amount,
+            COALESCE(SUM(CASE WHEN payment_status = 3 THEN 1 ELSE 0 END), 0) as success_orders
         FROM PaymentRecords
-        WHERE DATE(created_at) = ?
+        WHERE created_at >= ? AND created_at < ?
         AND (payment_way NOT LIKE '%平台币%' OR payment_way IS NULL OR payment_way = '')
     `;
     
     const rechargeResult: any = await sql({
         query: rechargeQuery,
-        values: [today]
+        values: [dayStart, nextDayStart]
     });
     
     // 查询今日登录数据
@@ -81,92 +82,67 @@ export const getTodayStats = async () => {
 
 /**
  * 获取今日充值详细数据（按支付方式和渠道）
- * 复用后台支付数据页面的统计逻辑
+ * 使用 [dayStart, nextDayStart) 范围查询命中 idx_created_at 索引，避免 DATE(created_at) 全索引扫描
  */
 export const getTodayRechargeDetails = async () => {
-    const today = getChinaDateString();
+    const { dateStr: today, dayStart, nextDayStart } = getChinaDayRange();
+    const cashCondition = "(payment_way NOT LIKE '%平台币%' OR payment_way IS NULL OR payment_way = '')";
     
-    // 1. 今日总体统计（与后台卡片一致）
-    const todaySuccessQuery = `
+    // 1. 今日总体统计（单次范围扫描完成成功金额/成功笔数/现金总笔数/平台币总笔数）
+    const summaryQuery = `
         SELECT 
-            COUNT(*) as count,
-            COALESCE(SUM(pr.amount), 0) as amount 
-        FROM PaymentRecords pr 
-        LEFT JOIN Users u ON pr.user_id = u.id 
-        WHERE DATE(pr.created_at) = ? AND pr.payment_status = 3
-        AND (pr.payment_way NOT LIKE '%平台币%' OR pr.payment_way IS NULL OR pr.payment_way = '')
+            COALESCE(SUM(CASE WHEN ${cashCondition} AND payment_status = 3 THEN 1 ELSE 0 END), 0) as success_count,
+            COALESCE(SUM(CASE WHEN ${cashCondition} AND payment_status = 3 THEN amount ELSE 0 END), 0) as success_amount,
+            COALESCE(SUM(CASE WHEN ${cashCondition} THEN 1 ELSE 0 END), 0) as cash_total_count,
+            COALESCE(SUM(CASE WHEN payment_way LIKE '%平台币%' THEN 1 ELSE 0 END), 0) as ptb_total_count
+        FROM PaymentRecords
+        WHERE created_at >= ? AND created_at < ?
     `;
-    
-    // 现金总订单数（不含平台币）
-    const todayCashTotalQuery = `
-        SELECT 
-            COUNT(*) as count
-        FROM PaymentRecords pr 
-        WHERE DATE(pr.created_at) = ?
-        AND (pr.payment_way NOT LIKE '%平台币%' OR pr.payment_way IS NULL OR pr.payment_way = '')
-    `;
-
-    // 平台币订单数
-    const todayPtbTotalQuery = `
-        SELECT 
-            COUNT(*) as count
-        FROM PaymentRecords pr 
-        WHERE DATE(pr.created_at) = ?
-        AND pr.payment_way LIKE '%平台币%'
-    `;
-    
-    const [todaySuccessResult, todayCashTotalResult, todayPtbTotalResult]: any = await Promise.all([
-        sql({ query: todaySuccessQuery, values: [today] }),
-        sql({ query: todayCashTotalQuery, values: [today] }),
-        sql({ query: todayPtbTotalQuery, values: [today] })
-    ]);
     
     // 2. 按支付方式统计
     const paymentWayQuery = `
         SELECT 
             payment_way,
             COUNT(*) as order_count,
-            SUM(CASE WHEN payment_status = 3 THEN amount ELSE 0 END) as success_amount,
-            SUM(CASE WHEN payment_status = 3 THEN 1 ELSE 0 END) as success_count
+            COALESCE(SUM(CASE WHEN payment_status = 3 THEN amount ELSE 0 END), 0) as success_amount,
+            COALESCE(SUM(CASE WHEN payment_status = 3 THEN 1 ELSE 0 END), 0) as success_count
         FROM PaymentRecords
-        WHERE DATE(created_at) = ?
-        AND (payment_way NOT LIKE '%平台币%' OR payment_way IS NULL OR payment_way = '')
+        WHERE created_at >= ? AND created_at < ?
+        AND ${cashCondition}
         GROUP BY payment_way
         ORDER BY success_amount DESC
     `;
     
-    const paymentWayResult: any = await sql({
-        query: paymentWayQuery,
-        values: [today]
-    });
-    
     // 3. 按渠道统计 TOP5
     const channelQuery = `
         SELECT 
-            pr.channel_code,
+            channel_code,
             COUNT(*) as order_count,
-            SUM(CASE WHEN pr.payment_status = 3 THEN pr.amount ELSE 0 END) as success_amount,
-            SUM(CASE WHEN pr.payment_status = 3 THEN 1 ELSE 0 END) as success_count
-        FROM PaymentRecords pr
-        WHERE DATE(pr.created_at) = ?
-        AND (pr.payment_way NOT LIKE '%平台币%' OR pr.payment_way IS NULL OR pr.payment_way = '')
-        GROUP BY pr.channel_code
+            COALESCE(SUM(CASE WHEN payment_status = 3 THEN amount ELSE 0 END), 0) as success_amount,
+            COALESCE(SUM(CASE WHEN payment_status = 3 THEN 1 ELSE 0 END), 0) as success_count
+        FROM PaymentRecords
+        WHERE created_at >= ? AND created_at < ?
+        AND ${cashCondition}
+        GROUP BY channel_code
         ORDER BY success_amount DESC
         LIMIT 5
     `;
     
-    const channelResult: any = await sql({
-        query: channelQuery,
-        values: [today]
-    });
+    const [summaryResult, paymentWayResult, channelResult]: any = await Promise.all([
+        sql({ query: summaryQuery, values: [dayStart, nextDayStart] }),
+        sql({ query: paymentWayQuery, values: [dayStart, nextDayStart] }),
+        sql({ query: channelQuery, values: [dayStart, nextDayStart] })
+    ]);
+
+    const summary = summaryResult[0] || {};
     
     return {
         dateStr: today,
         // 总体统计（与后台卡片一致）
-        todaySuccessCount: todaySuccessResult[0].count,
-        todaySuccessAmount: parseFloat(todaySuccessResult[0].amount).toFixed(2),
-        todayCashTotalCount: todayCashTotalResult[0].count,   // 现金订单总数
-        todayPtbTotalCount: todayPtbTotalResult[0].count,     // 平台币订单总数
+        todaySuccessCount: Number(summary.success_count || 0),
+        todaySuccessAmount: parseFloat(summary.success_amount || 0).toFixed(2),
+        todayCashTotalCount: Number(summary.cash_total_count || 0),   // 现金订单总数
+        todayPtbTotalCount: Number(summary.ptb_total_count || 0),     // 平台币订单总数
         // 详细分组
         byPaymentWay: paymentWayResult,
         byChannel: channelResult

@@ -1,10 +1,28 @@
 import { Bot, Context, InlineKeyboard } from 'grammy';
-import { telegramConfig, getTelegramAccessConfig } from './config';
+import { telegramConfig, getTelegramAccessConfig, getTelegramApiRoots } from './config';
 import * as TelegramService from './service';
 import { registerOperations } from './operations';
 
-// 创建 Bot 实例
+// 创建 Bot 实例与生命周期状态
 let bot: Bot | null = null;
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+let stopping = false;
+
+const STARTUP_GET_ME_TIMEOUT_MS = 15000;
+const STALE_MESSAGE_MAX_AGE_SECONDS = 120;
+const RETRY_BACKOFF_MS = [5000, 15000, 30000];
+
+// 过滤超期积压消息（仅检查普通 message 的发送时间，不影响旧菜单消息上的按钮回调）
+const dropStaleMessages = async (ctx: Context, next: () => Promise<void>) => {
+    const msgDate = ctx.message?.date;
+    if (typeof msgDate === 'number') {
+        const ageSec = Math.floor(Date.now() / 1000) - msgDate;
+        if (ageSec > STALE_MESSAGE_MAX_AGE_SECONDS) {
+            return;
+        }
+    }
+    await next();
+};
 
 // 权限验证中间件（动态读取配置，支持热更新）
 const checkAccess = async (ctx: Context, next: () => Promise<void>) => {
@@ -76,27 +94,28 @@ async function showMenu(ctx: Context) {
 
 // ==================== 初始化机器人 ====================
 
-export const initBot = () => {
+export const initBot = (apiRootOverride?: string) => {
     if (!telegramConfig.enabled) {
         console.log('Telegram Bot 已禁用');
         return null;
     }
 
-    // 创建 Bot 实例，配置 API 域名
-    const botOptions: any = {};
-    
-    if (telegramConfig.apiRoot) {
-        botOptions.client = {
-            apiRoot: telegramConfig.apiRoot
-        };
-        if (telegramConfig.apiRoot !== 'https://api.telegram.org') {
-            console.log('使用加速域名:', telegramConfig.apiRoot);
+    const effectiveApiRoot = (apiRootOverride || telegramConfig.apiRoot || 'https://api.telegram.org').replace(/\/+$/, '');
+    const botOptions: any = {
+        client: {
+            apiRoot: effectiveApiRoot,
+            timeoutSeconds: 60
         }
+    };
+
+    if (effectiveApiRoot !== 'https://api.telegram.org') {
+        console.log('使用加速域名:', effectiveApiRoot);
     }
 
     bot = new Bot(telegramConfig.botToken, botOptions);
     
-    // 应用权限验证中间件
+    // 先跳过重启前积压超过 2 分钟的旧文本消息，再做权限校验
+    bot.use(dropStaleMessages);
     bot.use(checkAccess);
     const clearConversation = registerOperations(bot, showMenu);
     
@@ -198,6 +217,7 @@ export const initBot = () => {
 
     // /recharge - 今日充值数据
     const showRecharge = async (ctx: Context) => {
+        const startAt = Date.now();
         try {
             await ctx.reply('正在查询充值数据，请稍候...');
             
@@ -245,6 +265,7 @@ export const initBot = () => {
             message += `更新时间：${new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}`;
             
             await ctx.reply(message);
+            console.log(`[Telegram] /recharge 完成，耗时 ${Date.now() - startAt}ms`);
             
         } catch (error) {
             console.error('查询充值数据失败:', error);
@@ -446,33 +467,73 @@ ${order.callback_at ? `回调时间：${order.callback_at}\n` : ''}`;
     return bot;
 };
 
-// 启动机器人
-export const startBot = async () => {
+const scheduleRestart = (attempt: number) => {
+    if (stopping || !telegramConfig.enabled) return;
+    if (retryTimer) clearTimeout(retryTimer);
+    const delayMs = RETRY_BACKOFF_MS[Math.min(attempt, RETRY_BACKOFF_MS.length - 1)];
+    console.warn(`[Telegram Bot] ${Math.round(delayMs / 1000)}秒后重试启动 (第 ${attempt + 1} 次)...`);
+    retryTimer = setTimeout(() => {
+        retryTimer = null;
+        startBot(attempt + 1).catch(err => {
+            console.error('[Telegram Bot] 重试启动异常:', err);
+        });
+    }, delayMs);
+    retryTimer.unref?.();
+};
+
+// 启动机器人（按主域名 -> 备用加速域名顺序连接，带超时与自动重连）
+export const startBot = async (attempt = 0) => {
     if (!telegramConfig.enabled) {
         console.log('Telegram Bot 已禁用（在配置中设置 enabled: true 启用）');
         return;
+    }
+
+    stopping = false;
+    if (retryTimer) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
     }
 
     // 如果已有运行中的实例，先停止
     if (bot) {
         console.log('检测到已有 Bot 实例，先停止...');
         await stopBot();
+        stopping = false;
         // 等待一下确保旧实例完全停止
         await new Promise(resolve => setTimeout(resolve, 1000));
     }
 
+    const apiRoots = getTelegramApiRoots();
+    let connectedBot: Bot | null = null;
+    let connectedRoot = '';
+
+    for (const apiRoot of apiRoots) {
+        const candidate = initBot(apiRoot);
+        if (!candidate) return;
+
+        const t0 = Date.now();
+        try {
+            console.log(`Telegram Bot 正在启动 (${apiRoot})...`);
+            const me = await candidate.api.getMe(AbortSignal.timeout(STARTUP_GET_ME_TIMEOUT_MS));
+            console.log(`Bot 已连接: @${me.username} (${apiRoot}, ${Date.now() - t0}ms)`);
+            connectedBot = candidate;
+            connectedRoot = apiRoot;
+            break;
+        } catch (err: any) {
+            console.error(`[Telegram Bot] 连接 ${apiRoot} 失败 (${Date.now() - t0}ms):`, err?.message || err);
+            bot = null;
+        }
+    }
+
+    if (!connectedBot) {
+        console.error('Bot 启动失败: 所有 API 域名均不可用');
+        scheduleRestart(attempt);
+        return;
+    }
+
+    // 设置命令列表（非关键步骤，超时或失败不阻塞长轮询启动）
     try {
-        bot = initBot();
-        if (!bot) return;
-        
-        console.log('Telegram Bot 正在启动...');
-        
-        // 获取机器人信息
-        const me = await bot.api.getMe();
-        console.log(`Bot 已连接: @${me.username}`);
-        
-        // 设置命令列表
-        await bot.api.setMyCommands([
+        await connectedBot.api.setMyCommands([
             { command: 'start', description: '开始使用' },
             { command: 'help', description: '帮助信息' },
             { command: 'menu', description: '快捷菜单' },
@@ -484,28 +545,37 @@ export const startBot = async () => {
             { command: 'grant', description: '查询玩家并发放平台币' },
             { command: 'cancel', description: '取消并返回主菜单' },
             { command: 'myid', description: '查看当前ID（配置白名单）' }
-        ]);
-        
-        // 启动机器人（使用 long polling）
-        bot.start({
-            drop_pending_updates: true,
-            onStart: () => {
-                console.log('Telegram Bot 运行中，等待消息...');
-            }
-        });
-        
-    } catch (error) {
-        console.error('Bot 启动失败:', error);
+        ], undefined, AbortSignal.timeout(10000));
+    } catch (cmdErr: any) {
+        console.warn(`[Telegram Bot] setMyCommands 跳过 (${connectedRoot}):`, cmdErr?.message || cmdErr);
     }
+
+    // 启动长轮询：不丢弃重启期间收到的消息（由 dropStaleMessages 过滤超过2分钟的旧消息）
+    connectedBot.start({
+        drop_pending_updates: false,
+        onStart: () => {
+            console.log(`Telegram Bot 运行中，等待消息... (${connectedRoot})`);
+        }
+    }).catch((pollErr: any) => {
+        if (stopping) return;
+        console.error(`[Telegram Bot] 长轮询异常中止 (${connectedRoot}):`, pollErr?.message || pollErr);
+        if (bot === connectedBot) bot = null;
+        scheduleRestart(attempt);
+    });
 };
 
 // 停止机器人
 export const stopBot = async () => {
-    if (bot) {
-        console.log('正在停止 Telegram Bot...');
-        await bot.stop();
-        bot = null;
+    stopping = true;
+    if (retryTimer) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
     }
+    if (!bot) return;
+    const current = bot;
+    bot = null;
+    console.log('正在停止 Telegram Bot...');
+    await current.stop();
 };
 
 export { bot };

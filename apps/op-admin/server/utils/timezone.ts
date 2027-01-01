@@ -105,3 +105,32 @@ export function isTodayInChina(dateString: string): boolean {
 export function isYesterdayInChina(dateString: string): boolean {
     return dateString === getChinaYesterdayString();
 }
+
+/**
+ * 计算东八区某一天的半开区间 [dayStart, nextDayStart)，用于命中 created_at 范围索引
+ */
+export function getChinaDayRange(dateStr?: string): {
+    dateStr: string;
+    dayStart: string;
+    nextDayStart: string;
+} {
+    const target = dateStr || getChinaDateString();
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(target);
+    if (!match) {
+        throw new Error(`无效日期格式: ${target}`);
+    }
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const next = new Date(Date.UTC(year, month - 1, day + 1));
+    const nextDateStr = [
+        next.getUTCFullYear(),
+        String(next.getUTCMonth() + 1).padStart(2, '0'),
+        String(next.getUTCDate()).padStart(2, '0')
+    ].join('-');
+    return {
+        dateStr: target,
+        dayStart: `${target} 00:00:00`,
+        nextDayStart: `${nextDateStr} 00:00:00`
+    };
+}
