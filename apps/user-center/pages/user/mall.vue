@@ -62,6 +62,15 @@
 
     <!-- 商品列表 -->
     <div class="products-section">
+      <!-- 时间礼包周限购刷新说明 -->
+      <div v-if="currentCategory === 'weekly_limited'" class="weekly-category-banner">
+        <UIcon name="i-heroicons-information-circle" class="banner-icon" />
+        <div class="banner-text">
+          <strong>时间礼包（周限购）说明：</strong>
+          固定每周一凌晨 00:00（北京时间）自动刷新限购次数。
+        </div>
+      </div>
+
       <div v-if="loading" class="loading-state">
         <UIcon name="i-heroicons-arrow-path" class="animate-spin" />
         <p>加载中...</p>
@@ -95,6 +104,10 @@
               <UIcon name="i-heroicons-calendar-days" class="badge-icon" />
               <span>{{ getScheduledLabel(product) }}</span>
             </div>
+            <div v-else-if="product.category === 'weekly_limited'" class="time-badge weekly-badge">
+              <UIcon name="i-heroicons-arrow-path" class="badge-icon" />
+              <span>每周一刷新</span>
+            </div>
           </div>
 
           <!-- 中：商品信息 -->
@@ -111,7 +124,26 @@
               </p>
             </div>
             <!-- 限购提示（排除自动发放礼包） -->
-            <div v-if="product.max_per_user && product.max_per_user > 0 && !isAutoGrantCategory(product.category)" class="purchase-limit-badge">
+            <div v-if="product.category === 'weekly_limited'" class="weekly-meta-group">
+              <div
+                v-if="(product.weekly_limit || product.max_per_user) > 0"
+                class="purchase-limit-badge"
+                :class="{ 'weekly-sold-out': isWeeklySoldOut(product) }"
+              >
+                <UIcon name="i-heroicons-shopping-cart" class="limit-icon" />
+                <span v-if="isWeeklySoldOut(product)">
+                  本周已买完（0 / {{ product.weekly_limit || product.max_per_user }} 份）
+                </span>
+                <span v-else>
+                  本周剩余 {{ product.remaining_in_period ?? (product.weekly_limit || product.max_per_user) }} / {{ product.weekly_limit || product.max_per_user }} 份
+                </span>
+              </div>
+              <div v-if="product.next_refresh_at" class="weekly-refresh-badge">
+                <UIcon name="i-heroicons-clock" class="limit-icon" />
+                <span>下次刷新：{{ formatWeeklyRefreshTime(product.next_refresh_at) }}（北京时间）</span>
+              </div>
+            </div>
+            <div v-else-if="product.max_per_user && product.max_per_user > 0 && !isAutoGrantCategory(product.category)" class="purchase-limit-badge">
               <UIcon name="i-heroicons-shopping-cart" class="limit-icon" />
               <span v-if="product.category === 'daily_recharge'">限购 {{ product.max_per_user }} 次/日</span>
               <span v-else>限购 {{ product.max_per_user }} 个</span>
@@ -131,7 +163,7 @@
               <img src="/logo-warm.svg" alt="平台币" class="coin-icon-auto" />
               <span>{{ formatCoins(product.price_platform_coins) }}</span>
             </div>
-            <!-- 普通礼包：价格 + 立即购买/加入购物车 -->
+            <!-- 普通礼包 / 时间礼包：价格 + 立即购买/加入购物车 -->
             <div v-else class="row-actions">
               <div class="row-price">
                 <template v-if="product.price_platform_coins > 0">
@@ -147,12 +179,14 @@
                 <UButton
                   @click.stop="buyProduct(product)"
                   :loading="purchaseLoading[product.id]"
-                  color="primary"
+                  :disabled="isWeeklySoldOut(product)"
+                  :color="isWeeklySoldOut(product) ? 'gray' : 'primary'"
                   size="md"
                   class="row-buy-btn"
-                >立即购买</UButton>
+                >{{ isWeeklySoldOut(product) ? '本周已买完' : '立即购买' }}</UButton>
                 <UButton
                   @click.stop="addToCart(product)"
+                  :disabled="isWeeklySoldOut(product)"
                   color="orange"
                   variant="soft"
                   size="md"
@@ -221,6 +255,18 @@
           <div class="gift-name-row">
             <span class="gift-name-label">礼包名称：</span>
             <span class="gift-name-text">{{ selectedProduct.package_name }}</span>
+          </div>
+
+          <!-- 时间礼包周限购提示 -->
+          <div v-if="selectedProduct.category === 'weekly_limited'" class="weekly-modal-notice">
+            <div class="weekly-modal-notice-line">
+              <UIcon name="i-heroicons-clock" />
+              <span>
+                周限购时间礼包：本周剩余
+                <strong>{{ selectedProduct.remaining_in_period ?? (selectedProduct.weekly_limit || selectedProduct.max_per_user) }} / {{ selectedProduct.weekly_limit || selectedProduct.max_per_user }}</strong>
+                份，下次刷新 {{ formatWeeklyRefreshTime(selectedProduct.next_refresh_at) }}（北京时间）
+              </span>
+            </div>
           </div>
 
           <div v-if="selectedProduct.gift_items && selectedProduct.gift_items.length > 0" class="gift-items">
@@ -341,7 +387,10 @@
                   <span class="qty-value">{{ item.quantity }}</span>
                   <button
                     @click="cartStore.increment(item.key)"
-                    :disabled="item.max_per_user > 0 && item.quantity >= item.max_per_user"
+                    :disabled="
+                      (item.remaining_in_period !== undefined && item.remaining_in_period !== null && item.quantity >= item.remaining_in_period) ||
+                      (item.max_per_user > 0 && item.quantity >= item.max_per_user)
+                    "
                     title="增加"
                   >+</button>
                 </div>
@@ -505,7 +554,7 @@ const hotProductsCount = computed(() => {
   return products.value.filter(product => product.price_platform_coins >= 500).length;
 });
 
-const isRmbCategory = (category) => ['general', 'hero_super_weapon', 'daily_recharge', 'limited', 'scheduled'].includes(category);
+const isRmbCategory = (category) => ['general', 'hero_super_weapon', 'daily_recharge', 'limited', 'scheduled', 'weekly_limited'].includes(category);
 const isAutoGrantCategory = (category) => ['daily', 'cumulative'].includes(category);
 
 const CATEGORY_TABS = [
@@ -515,7 +564,8 @@ const CATEGORY_TABS = [
   { key: 'daily', label: '每日消费' },
   { key: 'cumulative', label: '累计消费' },
   { key: 'limited', label: '限时礼包' },
-  { key: 'scheduled', label: '限期礼包' }
+  { key: 'scheduled', label: '限期礼包' },
+  { key: 'weekly_limited', label: '时间礼包' }
 ];
 
 // 动态生成分类页签
@@ -619,7 +669,25 @@ const startTimeUpdate = () => {
   }, 60000); // 60秒更新一次
 };
 
+const isWeeklySoldOut = (product) => {
+  if (!product || product.category !== 'weekly_limited') return false;
+  const limit = Number(product.weekly_limit ?? product.max_per_user ?? 0);
+  if (limit <= 0) return false;
+  if (product.remaining_in_period === undefined || product.remaining_in_period === null) return false;
+  return Number(product.remaining_in_period) <= 0;
+};
+
+const formatWeeklyRefreshTime = (nextRefreshAt) => {
+  if (!nextRefreshAt) return '每周一 00:00';
+  const str = String(nextRefreshAt).trim();
+  return str.length >= 16 ? str.slice(0, 16) : str;
+};
+
 const buyProduct = async (product) => {
+  if (isWeeklySoldOut(product)) {
+    tips.error(`本周已达限购上限，下次刷新：${formatWeeklyRefreshTime(product.next_refresh_at)}（北京时间）`);
+    return;
+  }
   selectedProduct.value = product;
   // 默认选中平台币支付
   selectedPaymentMethod.value = 'ptb';
@@ -637,6 +705,10 @@ const addToCart = (product) => {
   // 自动发放类礼包不支持加入购物车
   if (isAutoGrantCategory(product.category)) {
     tips.error('该礼包为自动发放，无需购买');
+    return;
+  }
+  if (isWeeklySoldOut(product)) {
+    tips.error(`本周已达限购上限，下次刷新：${formatWeeklyRefreshTime(product.next_refresh_at)}（北京时间）`);
     return;
   }
   cartStore.add(product, 1);
@@ -752,6 +824,9 @@ const checkoutCart = async () => {
   // 全部成功则关闭抽屉
   if (failCount === 0) {
     cartStore.closeDrawer();
+  }
+  if (successCount > 0) {
+    await loadProducts();
   }
   checkoutLoading.value = false;
 };
@@ -880,6 +955,22 @@ const confirmPurchase = async () => {
     });
     if (response.code === 200) {
       tips.success('购买成功！');
+      const boughtPkgId = selectedProduct.value.package_id || selectedProduct.value.id;
+      const weeklyStatus = response.data?.weekly_limit_status;
+      if (weeklyStatus && boughtPkgId) {
+        products.value = products.value.map(p =>
+          String(p.package_id || p.id) === String(boughtPkgId)
+            ? {
+                ...p,
+                period_key: weeklyStatus.period_key,
+                weekly_limit: weeklyStatus.weekly_limit,
+                purchased_in_period: weeklyStatus.purchased_in_period,
+                remaining_in_period: weeklyStatus.remaining_in_period,
+                next_refresh_at: weeklyStatus.next_refresh_at,
+              }
+            : p
+        );
+      }
       showPurchaseModal.value = false;
       selectedProduct.value = null;
       // 直接用服务端返回的新余额更新，无需再调 balance 接口
@@ -1451,6 +1542,80 @@ onUnmounted(() => {
   background: linear-gradient(135deg, rgba(139, 92, 246, 0.95) 0%, rgba(124, 58, 237, 0.95) 100%);
   color: var(--on-primary);
   border: 1px solid rgba(255, 255, 255, 0.3);
+}
+
+/* 时间礼包（周限购）标签（靛青主题） */
+.weekly-badge {
+  background: linear-gradient(135deg, rgba(79, 70, 229, 0.95) 0%, rgba(67, 56, 202, 0.95) 100%);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+}
+
+.weekly-category-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px 14px;
+  margin-bottom: 16px;
+  border-radius: 10px;
+  background: rgba(79, 70, 229, 0.08);
+  border: 1px solid rgba(79, 70, 229, 0.25);
+  color: var(--on-surface);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.weekly-category-banner .banner-icon {
+  color: #4f46e5;
+  font-size: 18px;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.weekly-meta-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.purchase-limit-badge.weekly-sold-out {
+  background: rgba(239, 68, 68, 0.12);
+  color: #dc2626;
+  border-color: rgba(239, 68, 68, 0.35);
+}
+
+.weekly-refresh-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  background: rgba(79, 70, 229, 0.1);
+  color: #4338ca;
+  border: 1px solid rgba(79, 70, 229, 0.22);
+}
+
+.weekly-modal-notice {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(79, 70, 229, 0.06);
+  border: 1px solid rgba(79, 70, 229, 0.22);
+  font-size: 12px;
+  line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.weekly-modal-notice-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--on-surface);
 }
 
 /* 标签脉动动画 */

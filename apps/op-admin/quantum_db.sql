@@ -940,3 +940,18 @@ CREATE TABLE IF NOT EXISTS `AdminLoginLogs` (
   KEY `idx_login_time` (`login_time`),
   KEY `idx_ip` (`ip_address`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='管理员登录日志';
+
+-- 创建时间礼包（周限购）周期计数表（按玩家ID+礼包ID+周期编号唯一约束，防并发超卖）
+CREATE TABLE IF NOT EXISTS `GiftPackagePeriodPurchases` (
+  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+  `user_id` int NOT NULL COMMENT '玩家主账号ID(Users.id)',
+  `package_id` int NOT NULL COMMENT '礼包ID(ExternalGiftPackages.id)',
+  `period_key` varchar(16) NOT NULL COMMENT '周期编号(北京时间ISO周,如2027-W01)',
+  `purchased_count` int NOT NULL DEFAULT '0' COMMENT '本周期已购数量',
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uniq_user_package_period` (`user_id`, `package_id`, `period_key`),
+  KEY `idx_user_period` (`user_id`, `period_key`),
+  KEY `idx_package_period` (`package_id`, `period_key`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='礼包周限购周期计数表(玩家ID+礼包ID+周期编号唯一约束)';

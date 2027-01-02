@@ -17,6 +17,9 @@ test('resolveCategoryValue supports Chinese labels and codes including today_rec
   assert.equal(resolveCategoryValue('today_recharge_reward'), 'today_recharge_reward');
   assert.equal(resolveCategoryValue('通用礼包'), 'general');
   assert.equal(resolveCategoryValue('每日必买'), 'daily_recharge');
+  assert.equal(resolveCategoryValue('时间礼包'), 'weekly_limited');
+  assert.equal(resolveCategoryValue('周限购'), 'weekly_limited');
+  assert.equal(resolveCategoryValue('weekly_limited'), 'weekly_limited');
   assert.equal(resolveCategoryValue('未知分类'), null);
 });
 
@@ -154,8 +157,55 @@ test('op-admin gift pages expose today_recharge_reward category and batch import
   ]) {
     assert.ok(src.includes('today_recharge_reward'), `${name} should contain today_recharge_reward`);
     assert.ok(src.includes('今天充值奖励'), `${name} should contain 今天充值奖励 label`);
+    assert.ok(src.includes('weekly_limited'), `${name} should contain weekly_limited`);
+    assert.ok(src.includes('时间礼包'), `${name} should contain 时间礼包 label`);
   }
 
   assert.ok(giftPackagesVue.includes('/api/admin/gift-packages/batch'));
   assert.ok(giftPackagesVue.includes('downloadImportTemplate'));
+});
+
+test('weekly_limited spreadsheet rows require positive platform coin price and positive max_per_user', () => {
+  const validItemIds = new Set(['10001']);
+  const parsed = parseGiftPackageRows(
+    [
+      {
+        '礼包代码*': 'WEEKLY_OK',
+        '礼包名称*': '每周特惠时间礼包',
+        '分类*': '时间礼包',
+        '平台币价格': 300,
+        '现金价格(档位门槛)': 30,
+        '每用户限购': 2,
+        '礼包物品*': '10001*5'
+      },
+      {
+        '礼包代码*': 'WEEKLY_ZERO_LIMIT',
+        '礼包名称*': '未填每周限购的时间礼包',
+        '分类*': '时间礼包',
+        '平台币价格': 300,
+        '现金价格(档位门槛)': 30,
+        '每用户限购': 0,
+        '礼包物品*': '10001*5'
+      },
+      {
+        '礼包代码*': 'WEEKLY_ZERO_PTB',
+        '礼包名称*': '未填平台币价的时间礼包',
+        '分类*': '时间礼包',
+        '平台币价格': 0,
+        '现金价格(档位门槛)': 30,
+        '每用户限购': 1,
+        '礼包物品*': '10001*5'
+      }
+    ],
+    { validItemIds }
+  );
+
+  assert.equal(parsed.rows.length, 3);
+  assert.equal(parsed.validCount, 1);
+  assert.equal(parsed.errorCount, 2);
+  assert.equal(parsed.rows[0].data.category, 'weekly_limited');
+  assert.equal(parsed.rows[0].data.price_platform_coins, 300);
+  assert.equal(parsed.rows[0].data.max_per_user, 2);
+  assert.ok(parsed.rows[1].errors.some(e => e.includes('每周限购')));
+  assert.ok(parsed.rows[2].errors.some(e => e.includes('平台币价格')));
 });

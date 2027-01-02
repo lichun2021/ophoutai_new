@@ -1558,8 +1558,8 @@ export const getPaymentByUserID = defineEventHandler(async (event) => {
                     };
                 }
 
-                // 检查用户是否可以购买该礼包（使用角色UUID进行限购检查）
-                const checkResult = await ExternalGiftPackageModel.checkUserCanPurchase(characterUuid, packageId, quantity);
+                // 检查用户是否可以购买该礼包（时间礼包按主账号周周期限购，其余按角色UUID限购）
+                const checkResult = await ExternalGiftPackageModel.checkUserCanPurchase(characterUuid, packageId, quantity, { userId: orderDetail.user_id || 0 });
                 if (!checkResult.canPurchase) {
                     console.error('礼包限购检查失败:', checkResult.reason);
                     return {
@@ -1567,11 +1567,30 @@ export const getPaymentByUserID = defineEventHandler(async (event) => {
                         message: checkResult.reason
                     };
                 }
+
+                const isWeeklyLimited = giftPackage.category === 'weekly_limited';
+                let reservedPeriodKey: string | null = null;
+                if (isWeeklyLimited && orderDetail.user_id) {
+                    const quotaRes = await ExternalGiftPackageModel.reserveWeeklyLimitQuota({
+                        userId: Number(orderDetail.user_id),
+                        packageId,
+                        maxPerUser: Number(giftPackage.max_per_user || 0),
+                        quantity,
+                    });
+                    if (!quotaRes.reserved) {
+                        return {
+                            success: false,
+                            message: quotaRes.reason || '本周限购已达上限'
+                        };
+                    }
+                    reservedPeriodKey = quotaRes.periodKey;
+                }
                 
                 // 创建礼包购买记录
                 const purchaseRecord = {
                     user_id: orderDetail.user_id || 0,
                     thirdparty_uid: characterUuid,
+                    mch_order_id: orderDetail.mch_order_id || undefined,
                     package_id: packageId,
                     package_code: giftPackage.package_code,
                     package_name: giftPackage.package_name,
@@ -1582,7 +1601,9 @@ export const getPaymentByUserID = defineEventHandler(async (event) => {
                     balance_after: 0,
                     gift_items: giftPackage.gift_items,
                     status: 'paid' as const,
-                    remark: `手动到账(交易:${transaction_id}) - 服务器${serverId}`,
+                    remark: isWeeklyLimited
+                        ? `手动到账[周限购:${reservedPeriodKey || ''}](交易:${transaction_id}) - 服务器${serverId}`
+                        : `手动到账(交易:${transaction_id}) - 服务器${serverId}`,
                     game_delivery_status: 'waiting' as const
                 };
                 
@@ -1624,6 +1645,14 @@ export const getPaymentByUserID = defineEventHandler(async (event) => {
                             }
                         };
                     } else {
+                        if (reservedPeriodKey && orderDetail.user_id && !(deliveryResult as any).timeout) {
+                            await ExternalGiftPackageModel.releaseWeeklyLimitQuota({
+                                userId: Number(orderDetail.user_id),
+                                packageId,
+                                periodKey: reservedPeriodKey,
+                                quantity,
+                            }).catch(() => {});
+                        }
                         console.error('礼包发放失败:', deliveryResult.message);
                         return {
                             success: false,
@@ -1631,6 +1660,14 @@ export const getPaymentByUserID = defineEventHandler(async (event) => {
                         };
                     }
                 } else {
+                    if (reservedPeriodKey && orderDetail.user_id) {
+                        await ExternalGiftPackageModel.releaseWeeklyLimitQuota({
+                            userId: Number(orderDetail.user_id),
+                            packageId,
+                            periodKey: reservedPeriodKey,
+                            quantity,
+                        }).catch(() => {});
+                    }
                     return {
                         success: false,
                         message: '创建礼包购买记录失败'

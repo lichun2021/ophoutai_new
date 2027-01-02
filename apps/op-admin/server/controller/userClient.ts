@@ -216,6 +216,8 @@ export const getPublicGiftPackages = defineEventHandler(async (event) => {
     try {
         const query = getQuery(event);
         const category = query.category as string;
+        const rawUserId = query.user_id ? parseInt(String(query.user_id), 10) : null;
+        const userId = rawUserId && Number.isSafeInteger(rawUserId) && rawUserId > 0 ? rawUserId : null;
         
         let packages;
         if (category && category !== 'all') {
@@ -223,10 +225,12 @@ export const getPublicGiftPackages = defineEventHandler(async (event) => {
         } else {
             packages = await ExternalGiftPackageModel.getAllActiveGiftPackages();
         }
+
+        const enrichedPackages = await ExternalGiftPackageModel.enrichGiftPackagesWithWeeklyInfo(packages, userId);
         
         return {
             code: 200,
-            data: packages,
+            data: enrichedPackages,
             message: '获取礼包列表成功'
         };
     } catch (error) {
@@ -333,8 +337,8 @@ export const userPurchaseGiftPackage = defineEventHandler(async (event) => {
         console.log(`礼包ID: ${package_id}, 数量: ${quantity}`);
         console.log(`========================================`);
         
-        // 检查用户是否可以购买该礼包（使用角色UUID进行限购检查）
-        const checkResult = await ExternalGiftPackageModel.checkUserCanPurchase(selectedCharacter.uuid, package_id, quantity);
+        // 检查用户是否可以购买该礼包（时间礼包按主账号周周期限购，其余按角色UUID限购）
+        const checkResult = await ExternalGiftPackageModel.checkUserCanPurchase(selectedCharacter.uuid, package_id, quantity, { userId: Number(user_id) });
         if (!checkResult.canPurchase) {
             console.log(`❌ 限购检查失败: ${checkResult.reason}`);
             return {
@@ -353,6 +357,8 @@ export const userPurchaseGiftPackage = defineEventHandler(async (event) => {
                 message: '礼包不存在'
             };
         }
+
+        const isWeeklyLimited = giftPackage.category === 'weekly_limited';
         
         // 计算总价
         const totalAmount = giftPackage.price_platform_coins * quantity;
@@ -365,10 +371,56 @@ export const userPurchaseGiftPackage = defineEventHandler(async (event) => {
                 message: '平台币余额不足'
             };
         }
+
+        let weeklyQuotaReserved: {
+            periodKey: string;
+            maxPerUser: number;
+            purchasedCount: number;
+            remaining: number | null;
+            nextRefreshAt: string;
+        } | null = null;
+        if (isWeeklyLimited) {
+            const quotaRes = await ExternalGiftPackageModel.reserveWeeklyLimitQuota({
+                userId: Number(user_id),
+                packageId: Number(package_id),
+                maxPerUser: Number(giftPackage.max_per_user || 0),
+                quantity,
+            });
+            if (!quotaRes.reserved) {
+                return {
+                    code: 400,
+                    message: quotaRes.reason || '本周限购已达上限',
+                };
+            }
+            weeklyQuotaReserved = {
+                periodKey: quotaRes.periodKey,
+                maxPerUser: quotaRes.maxPerUser,
+                purchasedCount: quotaRes.purchasedCount,
+                remaining: quotaRes.remaining,
+                nextRefreshAt: quotaRes.periodInfo.nextRefreshAt,
+            };
+        }
+
+        const releaseReservedWeeklyQuota = async () => {
+            if (!weeklyQuotaReserved) return;
+            const toRelease = weeklyQuotaReserved;
+            weeklyQuotaReserved = null;
+            try {
+                await ExternalGiftPackageModel.releaseWeeklyLimitQuota({
+                    userId: Number(user_id),
+                    packageId: Number(package_id),
+                    periodKey: toRelease.periodKey,
+                    quantity,
+                });
+            } catch (releaseErr) {
+                console.error('[userPurchaseGiftPackage] 释放周限购名额失败:', releaseErr);
+            }
+        };
         
         // 扣除平台币并创建购买记录（使用统一方法，标志位1表示游戏内购扣款，这里用于礼包购买）
         const deductResult = await UserModel.updatePlatformCoinsUnified(user_id, -totalAmount, 1);
         if (!deductResult.success) {
+            await releaseReservedWeeklyQuota();
             return {
                 code: 400,
                 message: deductResult.message || '扣除平台币失败'
@@ -432,7 +484,9 @@ export const userPurchaseGiftPackage = defineEventHandler(async (event) => {
             balance_after: deductResult.newBalance!,
             gift_items: giftPackage.gift_items,
             status: 'paid' as const,
-            remark: `平台币购买 - 服务器${selectedCharacter.server_id || 1}`
+            remark: isWeeklyLimited
+                ? `平台币购买[周限购:${weeklyQuotaReserved?.periodKey || ''}] - 服务器${selectedCharacter.server_id || 1}`
+                : `平台币购买 - 服务器${selectedCharacter.server_id || 1}`
         };
         
         console.log(`[userPurchaseGiftPackage] 创建购买记录, 用户ID: ${user_id}, 礼包ID: ${package_id}, 角色: ${selectedCharacter.uuid}`);
@@ -466,7 +520,16 @@ export const userPurchaseGiftPackage = defineEventHandler(async (event) => {
                     code: 200,
                     data: {
                         new_balance: deductResult.newBalance,
-                        purchase_amount: totalAmount
+                        purchase_amount: totalAmount,
+                        ...(weeklyQuotaReserved ? {
+                            weekly_limit_status: {
+                                period_key: weeklyQuotaReserved.periodKey,
+                                weekly_limit: weeklyQuotaReserved.maxPerUser,
+                                purchased_in_period: weeklyQuotaReserved.purchasedCount,
+                                remaining_in_period: weeklyQuotaReserved.remaining,
+                                next_refresh_at: weeklyQuotaReserved.nextRefreshAt,
+                            }
+                        } : {})
                     },
                     message: '礼包购买成功'
                 };
@@ -521,6 +584,7 @@ export const userPurchaseGiftPackage = defineEventHandler(async (event) => {
                         'failed',
                         `已退款: ${deliveryResult.message || '未知错误'}`
                     );
+                    await releaseReservedWeeklyQuota();
                     
                     return {
                         code: 500,
@@ -577,6 +641,7 @@ export const userPurchaseGiftPackage = defineEventHandler(async (event) => {
                     'failed',
                     `已退款: ${errorMsg}`
                 );
+                await releaseReservedWeeklyQuota();
                 
                 return {
                     code: 500,

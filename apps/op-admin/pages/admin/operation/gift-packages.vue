@@ -243,6 +243,13 @@
             <div v-if="giftPackageForm.category === 'today_recharge_reward'" class="md:col-span-2 p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-800">
               说明：「今天充值奖励」仅在玩家后台「充值福利」页面展示领取，不在普通商城售卖。档位门槛取「现金价格（元）」字段，按账号今日实际现金充值/消费总额（不含平台币消费）达标领取；同档位可配置多个礼包供玩家每日每账号任选其一发放到指定角色。
             </div>
+
+            <div v-if="giftPackageForm.category === 'weekly_limited'" class="md:col-span-2 p-3 bg-indigo-50 border border-indigo-200 rounded-lg text-xs text-indigo-900 space-y-1">
+              <div class="font-semibold">时间礼包（周限购）规则说明：</div>
+              <div>1. 固定按<strong>北京时间每周一凌晨 00:00</strong>自动刷新限购次数（按周期编号独立计数，不按上次购买时间顺延 7 天）。</div>
+              <div>2. 下方「每周限购份数」为单账号每周期最大可购份数，必填且须大于 0；下单时通过唯一约束与行锁防并发超卖。</div>
+              <div>3. 与其他商城礼包一样使用平台币购买并正常计入消费统计。</div>
+            </div>
             
             <!-- 限时礼包的时间选择器 -->
             <UFormGroup v-if="giftPackageForm.category === 'limited'" label="限时时间" class="md:col-span-2">
@@ -286,8 +293,8 @@
               <UInput v-model.number="giftPackageForm.total_quantity" type="number" placeholder="总数量" />
             </UFormGroup>
             
-            <UFormGroup label="每用户限购">
-              <UInput v-model.number="giftPackageForm.max_per_user" type="number" placeholder="0表示无限制" />
+            <UFormGroup :label="giftPackageForm.category === 'weekly_limited' ? '每周限购份数' : '每用户限购'" :required="giftPackageForm.category === 'weekly_limited'">
+              <UInput v-model.number="giftPackageForm.max_per_user" type="number" :min="giftPackageForm.category === 'weekly_limited' ? 1 : 0" :placeholder="giftPackageForm.category === 'weekly_limited' ? '每周可购份数（必填，>=1）' : '0表示无限制'" />
             </UFormGroup>
           </div>
           
@@ -755,6 +762,7 @@ const categoryOptions = [
   { label: '累计消费', value: 'cumulative' },
   { label: '限时礼包', value: 'limited' },
   { label: '限期礼包', value: 'scheduled' },
+  { label: '时间礼包', value: 'weekly_limited' },
   { label: '今天充值奖励', value: 'today_recharge_reward' }
 ];
 
@@ -800,6 +808,7 @@ const CATEGORY_LABEL_MAP = {
   cumulative: '累计消费',
   limited: '限时',
   scheduled: '限期礼包',
+  weekly_limited: '时间礼包',
   today_recharge_reward: '今天充值奖励'
 };
 
@@ -857,13 +866,16 @@ watch(limitedTimeRange, (newRange) => {
   }
 }, { deep: true });
 
-// 监听分类变化，切换到限时礼包时确保日期选择器处于范围模式
+// 监听分类变化，切换到限时礼包时确保日期选择器处于范围模式，切换到时间礼包时确保默认每周限购>=1
 watch(() => giftPackageForm.category, (newCategory, oldCategory) => {
   if (newCategory === 'limited' && oldCategory !== 'limited') {
     // 如果表单中没有时间数据，重置为今天（触发范围选择模式）
     if (!giftPackageForm.start_time || !giftPackageForm.end_time) {
       limitedTimeRange.value = { start: new Date(), end: new Date() };
     }
+  }
+  if (newCategory === 'weekly_limited' && (!Number(giftPackageForm.max_per_user) || Number(giftPackageForm.max_per_user) < 1)) {
+    giftPackageForm.max_per_user = 1;
   }
 });
 

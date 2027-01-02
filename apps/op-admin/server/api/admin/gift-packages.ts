@@ -180,6 +180,14 @@ async function handleCreateGiftPackage(event: any) {
       message: '缺少必填字段或价格无效：price_platform_coins 必须大于0'
     });
   }
+
+  const normalizedMaxPerUser = Number(body.max_per_user ?? 0);
+  if (category === 'weekly_limited' && (!Number.isInteger(normalizedMaxPerUser) || normalizedMaxPerUser <= 0)) {
+    throw createError({
+      status: 400,
+      message: '时间礼包（周限购）的每用户每周限购数量必须为大于0的整数'
+    });
+  }
   
   // 验证礼包物品格式
   const validation = validateGiftItems(gift_items);
@@ -287,6 +295,16 @@ async function handleUpdateGiftPackage(event: any) {
     throw createError({
       status: 400,
       message: '今天充值奖励的现金价格（档位门槛）必须大于0'
+    });
+  }
+
+  const effectiveMaxPerUser = body.max_per_user !== undefined
+    ? Number(body.max_per_user)
+    : Number(existingPackage.max_per_user || 0);
+  if (effectiveCategory === 'weekly_limited' && (!Number.isInteger(effectiveMaxPerUser) || effectiveMaxPerUser <= 0)) {
+    throw createError({
+      status: 400,
+      message: '时间礼包（周限购）的每用户每周限购数量必须为大于0的整数'
     });
   }
 

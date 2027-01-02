@@ -6,7 +6,8 @@ import {
   buildBatchRewardResultWorkbookData,
   buildBatchRewardTemplateWorkbookData,
   parseBatchRewardRows,
-  parseRewardItemsCell
+  parseRewardItemsCell,
+  resolveServerFromOptionList
 } from '../utils/batchRewardSpreadsheet.ts';
 
 const repoRoot = path.resolve(import.meta.dirname, '../../..');
@@ -130,4 +131,54 @@ test('main GM endpoints and gm-management page wire batch reward import cleanly'
   assert.ok(gmCtrlSource.includes('export const sendBatchRewards'));
   assert.ok(gmPageSource.includes('BatchRewardImportModal'));
   assert.ok(gmPageSource.includes('表格批量发奖励'));
+});
+
+test('merged servers sharing the same bname resolve cleanly while truly ambiguous names still fail', () => {
+  const mergedServers = [
+    { identifier: 'game_10001', name: 'S2', bname: 'game_10001', server_id: 10002, count_online: 0 },
+    { identifier: 'game_10001', name: 'S1', bname: 'game_10001', server_id: 10001, count_online: 1 },
+    { identifier: 'game_10001', name: 'S3', bname: 'game_10001', server_id: 10003, count_online: 0 },
+    { identifier: 'game_10015', name: 'S15', bname: 'game_10015', server_id: 10015, count_online: 1 },
+    { identifier: 'game_10015', name: 'S16', bname: 'game_10015', server_id: 10016, count_online: 0 }
+  ];
+
+  // 1. 填 bname（如 game_10001）应自动收敛至主服 S1，不报多区服冲突
+  const byBname = resolveServerFromOptionList('game_10001', mergedServers);
+  assert.equal(byBname.error, undefined);
+  assert.equal(byBname.server?.identifier, 'game_10001');
+  assert.equal(byBname.server?.name, 'S1');
+
+  // 2. 填合服子区 server_id（10002）或名称（S2）匹配成功，且二次按 identifier(game_10001) 校验也通过
+  const bySubId = resolveServerFromOptionList('10002', mergedServers);
+  assert.equal(bySubId.error, undefined);
+  assert.equal(bySubId.server?.identifier, 'game_10001');
+  assert.equal(bySubId.server?.name, 'S2');
+
+  const backendRecheck = resolveServerFromOptionList(bySubId.server.identifier, mergedServers);
+  assert.equal(backendRecheck.error, undefined);
+  assert.equal(backendRecheck.server?.identifier, 'game_10001');
+  assert.equal(backendRecheck.server?.name, 'S1');
+
+  // 3. 填纯数字且没有对应 server_id、仅命中多个共享 game_10001 时也可收敛
+  const noSidServers = [
+    { identifier: 'game_10001', name: 'S2', bname: 'game_10001', server_id: null, count_online: 0 },
+    { identifier: 'game_10001', name: 'S1', bname: 'game_10001', server_id: null, count_online: 1 }
+  ];
+  const byDigits = resolveServerFromOptionList('10001', noSidServers);
+  assert.equal(byDigits.error, undefined);
+  assert.equal(byDigits.server?.name, 'S1');
+
+  // 4. 留空走默认区服（合服 bname）也能收敛到主服
+  const byDefault = resolveServerFromOptionList('', mergedServers, 'game_10001');
+  assert.equal(byDefault.error, undefined);
+  assert.equal(byDefault.server?.name, 'S1');
+
+  // 5. 真正不同数据库的同名区服仍然报歧义错误
+  const ambiguousServers = [
+    { identifier: 'game_1', name: '测试服', bname: 'game_1', server_id: 1 },
+    { identifier: 'game_2', name: '测试服', bname: 'game_2', server_id: 2 }
+  ];
+  const ambiguous = resolveServerFromOptionList('测试服', ambiguousServers);
+  assert.equal(ambiguous.server, null);
+  assert.ok(ambiguous.error?.includes('匹配到多个区服'));
 });

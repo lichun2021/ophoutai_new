@@ -11,6 +11,7 @@ export interface BatchRewardServerOption {
   name: string;
   bname?: string | null;
   server_id?: number | string | null;
+  count_online?: number | null;
 }
 
 export interface NormalizedBatchRewardRow {
@@ -174,6 +175,39 @@ export function isValidOpWuid(value: string): boolean {
   }
 }
 
+function pickCanonicalServer(
+  matches: BatchRewardServerOption[]
+): BatchRewardServerOption | null {
+  if (!matches.length) return null;
+  if (matches.length === 1) return matches[0];
+
+  // 合服场景下多个逻辑区服共用同一个数据库(bname/identifier)，此时不存在目标歧义，收敛到主服代表项
+  const distinctTargets = new Set(
+    matches
+      .map(s => String(s.bname || s.identifier || '').trim().toLowerCase())
+      .filter(Boolean)
+  );
+  if (distinctTargets.size !== 1) {
+    return null;
+  }
+
+  const target = Array.from(distinctTargets)[0];
+  const targetDigits = target.match(/^game_(\d+)$/)?.[1] || null;
+
+  // 优先级：1) server_id 与 game_N 主库号一致；2) count_online === 1 的主服；3) 首条记录
+  const byPrimaryId = targetDigits
+    ? matches.find(
+        s => s.server_id !== undefined && s.server_id !== null && String(s.server_id).trim() === targetDigits
+      )
+    : undefined;
+  if (byPrimaryId) return byPrimaryId;
+
+  const byCountOnline = matches.find(s => Number(s.count_online) === 1);
+  if (byCountOnline) return byCountOnline;
+
+  return matches[0];
+}
+
 export function resolveServerFromOptionList(
   rawServer: string,
   servers: BatchRewardServerOption[],
@@ -184,12 +218,16 @@ export function resolveServerFromOptionList(
 
   if (!trimmed) {
     if (defaultServerIdentifier) {
-      const fallback = list.find(
+      const defaultKey = String(defaultServerIdentifier).trim().toLowerCase();
+      const fallbackMatches = list.filter(
         s =>
-          String(s.identifier) === String(defaultServerIdentifier) ||
-          (s.bname && String(s.bname) === String(defaultServerIdentifier)) ||
-          (s.server_id !== undefined && s.server_id !== null && String(s.server_id) === String(defaultServerIdentifier))
+          String(s.identifier || '').trim().toLowerCase() === defaultKey ||
+          (s.bname && String(s.bname).trim().toLowerCase() === defaultKey) ||
+          (s.server_id !== undefined &&
+            s.server_id !== null &&
+            String(s.server_id).trim().toLowerCase() === defaultKey)
       );
+      const fallback = pickCanonicalServer(fallbackMatches);
       if (fallback) return { server: fallback };
     }
     return { server: null, error: '缺少区服（可在表格填写区服名/区服ID，或在页面先选定默认区服）' };
@@ -208,10 +246,11 @@ export function resolveServerFromOptionList(
     return candidates.includes(lower);
   });
 
-  if (exactMatches.length === 1) {
-    return { server: exactMatches[0] };
-  }
-  if (exactMatches.length > 1) {
+  if (exactMatches.length >= 1) {
+    const canonical = pickCanonicalServer(exactMatches);
+    if (canonical) {
+      return { server: canonical };
+    }
     return { server: null, error: `区服“${trimmed}”匹配到多个区服，请填写准确的区服ID` };
   }
 
@@ -224,8 +263,12 @@ export function resolveServerFromOptionList(
       const sid = s.server_id !== undefined && s.server_id !== null ? String(s.server_id) : '';
       return bnameDigits === numStr || sid === numStr || String(s.identifier) === numStr;
     });
-    if (altMatches.length === 1) {
-      return { server: altMatches[0] };
+    if (altMatches.length >= 1) {
+      const canonical = pickCanonicalServer(altMatches);
+      if (canonical) {
+        return { server: canonical };
+      }
+      return { server: null, error: `区服“${trimmed}”匹配到多个区服，请填写准确的区服ID` };
     }
   }
 

@@ -2,6 +2,16 @@ import { GameServerTargetError } from '../utils/gameServerTargets';
 import { sql } from '../db';
 import { getSystemConfig } from '../utils/systemConfig';
 import { getByWorldId } from '../model/gameServers';
+import {
+    buildWeeklyLimitExceededReason,
+    decorateGiftPackageWithWeeklyLimit,
+    getBeijingWeeklyPeriodInfo,
+    getUserWeeklyPurchaseCount,
+    getUserWeeklyPurchaseMap,
+    isWeeklyLimitedCategory,
+    releaseWeeklyPurchaseQuota,
+    reserveWeeklyPurchaseQuota,
+} from '@quantum/shared/server/utils/weeklyGiftLimit';
 
 export type ExternalGiftPackage = {
     id?: number;
@@ -126,8 +136,66 @@ export const getGiftPackageByCode = async (package_code: string) => {
     return result.length > 0 ? result[0] : null;
 };
 
+// 为礼包列表附加周限购周期状态（刷新时间、当前周期已购/剩余数量）
+export const enrichGiftPackagesWithWeeklyInfo = async <T extends ExternalGiftPackage>(
+    packages: T[],
+    userId?: number | null
+) => {
+    const periodInfo = getBeijingWeeklyPeriodInfo();
+    const weeklyIds = packages
+        .filter(pkg => isWeeklyLimitedCategory(pkg.category) && Number(pkg.id) > 0)
+        .map(pkg => Number(pkg.id));
+    const purchasedMap =
+        userId && weeklyIds.length > 0
+            ? await getUserWeeklyPurchaseMap(sql, userId, weeklyIds, periodInfo.periodKey)
+            : new Map<number, number>();
+
+    return packages.map(pkg => {
+        const pid = Number(pkg.id || 0);
+        const purchased = purchasedMap.get(pid) || 0;
+        return decorateGiftPackageWithWeeklyLimit(pkg, purchased, periodInfo);
+    });
+};
+
+export const reserveWeeklyLimitQuota = async (params: {
+    userId: number;
+    packageId: number;
+    maxPerUser: number;
+    quantity?: number;
+    periodKey?: string;
+}) => {
+    const periodInfo = getBeijingWeeklyPeriodInfo();
+    const periodKey = params.periodKey || periodInfo.periodKey;
+    const result = await reserveWeeklyPurchaseQuota(sql, {
+        userId: params.userId,
+        packageId: params.packageId,
+        periodKey,
+        maxPerUser: params.maxPerUser,
+        quantity: params.quantity ?? 1,
+    });
+    return {
+        ...result,
+        periodInfo,
+        reason: result.reserved ? '' : buildWeeklyLimitExceededReason(params.maxPerUser, periodInfo),
+    };
+};
+
+export const releaseWeeklyLimitQuota = async (params: {
+    userId: number;
+    packageId: number;
+    periodKey: string;
+    quantity?: number;
+}) => {
+    await releaseWeeklyPurchaseQuota(sql, params);
+};
+
 // 检查用户是否可以购买该礼包
-export const checkUserCanPurchase = async (thirdparty_uid: string, package_id: number, quantity = 1) => {
+export const checkUserCanPurchase = async (
+    thirdparty_uid: string,
+    package_id: number,
+    quantity = 1,
+    options?: { userId?: number }
+) => {
     console.log(`[限购检查] 开始检查 - 角色UUID: ${thirdparty_uid}, 礼包ID: ${package_id}, 数量: ${quantity}`);
 
     // 获取礼包信息
@@ -189,7 +257,48 @@ export const checkUserCanPurchase = async (thirdparty_uid: string, package_id: n
     }
 
     // 检查用户购买限制
-    if (giftPackage.max_per_user && giftPackage.max_per_user > 0) {
+    if (isWeeklyLimitedCategory(giftPackage.category)) {
+        const periodInfo = getBeijingWeeklyPeriodInfo();
+        let resolvedUserId = Number(options?.userId || 0);
+        if ((!Number.isSafeInteger(resolvedUserId) || resolvedUserId <= 0) && thirdparty_uid) {
+            const ownerRows = (await sql({
+                query: 'SELECT user_id FROM GameCharacters WHERE uuid = ? LIMIT 1',
+                values: [thirdparty_uid],
+            })) as Array<{ user_id: number }>;
+            resolvedUserId = Number(ownerRows?.[0]?.user_id || 0);
+        }
+        if (!Number.isSafeInteger(resolvedUserId) || resolvedUserId <= 0) {
+            return { canPurchase: false, reason: '缺少玩家账号信息，无法校验周限购' };
+        }
+        const weeklyLimit = Math.max(0, Math.floor(Number(giftPackage.max_per_user || 0)));
+        const purchasedInPeriod = await getUserWeeklyPurchaseCount(
+            sql,
+            resolvedUserId,
+            package_id,
+            periodInfo.periodKey
+        );
+        console.log(
+            `[限购检查] 周限购时间礼包 - 玩家ID: ${resolvedUserId}, 周期: ${periodInfo.periodKey}, 本周期已购: ${purchasedInPeriod}, 限购: ${weeklyLimit}, 本次: ${quantity}`
+        );
+        if (weeklyLimit > 0 && purchasedInPeriod + quantity > weeklyLimit) {
+            return {
+                canPurchase: false,
+                reason: buildWeeklyLimitExceededReason(weeklyLimit, periodInfo),
+                periodKey: periodInfo.periodKey,
+                purchasedInPeriod,
+                remainingInPeriod: Math.max(0, weeklyLimit - purchasedInPeriod),
+                nextRefreshAt: periodInfo.nextRefreshAt,
+            };
+        }
+        return {
+            canPurchase: true,
+            reason: '',
+            periodKey: periodInfo.periodKey,
+            purchasedInPeriod,
+            remainingInPeriod: weeklyLimit > 0 ? Math.max(0, weeklyLimit - purchasedInPeriod) : null,
+            nextRefreshAt: periodInfo.nextRefreshAt,
+        };
+    } else if (giftPackage.max_per_user && giftPackage.max_per_user > 0) {
         if (giftPackage.category === 'daily_recharge') {
             console.log(`[限购检查] 每日充值礼包 - 开始查询今日购买次数`);
             const todayCount = await getUserPackagePurchaseCount(thirdparty_uid, package_id, { todayOnly: true });

@@ -19,6 +19,9 @@ export interface CartItem {
   gift_items?: any;
   quantity: number;
   max_per_user?: number;
+  remaining_in_period?: number | null;
+  period_key?: string;
+  next_refresh_at?: string;
 }
 
 const STORAGE_KEY = 'cart_items';
@@ -72,12 +75,24 @@ export const useCartStore = defineStore('cart', {
     add(product: any, qty = 1) {
       if (!product) return;
       const key = this.makeKey(product);
+      const remaining =
+        product.remaining_in_period !== undefined && product.remaining_in_period !== null
+          ? Math.max(0, Number(product.remaining_in_period))
+          : null;
+      const effectiveMax =
+        remaining !== null
+          ? remaining
+          : (product.max_per_user && product.max_per_user > 0 ? Number(product.max_per_user) : null);
+      if (effectiveMax !== null && effectiveMax <= 0) return;
+
       const existing = this.items.find(i => i.key === key);
       if (existing) {
+        existing.remaining_in_period = remaining;
+        existing.period_key = product.period_key;
+        existing.next_refresh_at = product.next_refresh_at;
         existing.quantity += qty;
-        // 限购商品数量不超过限购数
-        if (product.max_per_user && existing.quantity > product.max_per_user) {
-          existing.quantity = product.max_per_user;
+        if (effectiveMax !== null && existing.quantity > effectiveMax) {
+          existing.quantity = effectiveMax;
         }
       } else {
         const item: CartItem = {
@@ -92,10 +107,12 @@ export const useCartStore = defineStore('cart', {
           gift_items: product.gift_items,
           quantity: Math.max(1, qty),
           max_per_user: product.max_per_user,
+          remaining_in_period: remaining,
+          period_key: product.period_key,
+          next_refresh_at: product.next_refresh_at,
         };
-        // 限购商品初始数量不超过限购数
-        if (product.max_per_user && item.quantity > product.max_per_user) {
-          item.quantity = product.max_per_user;
+        if (effectiveMax !== null && item.quantity > effectiveMax) {
+          item.quantity = effectiveMax;
         }
         this.items.push(item);
       }
@@ -107,7 +124,11 @@ export const useCartStore = defineStore('cart', {
       if (!item) return;
       const min = 1;
       let max = 99;
-      if (item.max_per_user && item.max_per_user > 0) max = item.max_per_user;
+      if (item.remaining_in_period !== undefined && item.remaining_in_period !== null) {
+        max = Math.max(1, Number(item.remaining_in_period));
+      } else if (item.max_per_user && item.max_per_user > 0) {
+        max = item.max_per_user;
+      }
       item.quantity = Math.max(min, Math.min(max, qty));
       this.persist();
     },
@@ -116,7 +137,11 @@ export const useCartStore = defineStore('cart', {
       const item = this.items.find(i => i.key === key);
       if (!item) return;
       let max = 99;
-      if (item.max_per_user && item.max_per_user > 0) max = item.max_per_user;
+      if (item.remaining_in_period !== undefined && item.remaining_in_period !== null) {
+        max = Math.max(0, Number(item.remaining_in_period));
+      } else if (item.max_per_user && item.max_per_user > 0) {
+        max = item.max_per_user;
+      }
       if (item.quantity < max) {
         item.quantity += 1;
         this.persist();

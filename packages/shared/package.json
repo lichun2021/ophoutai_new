@@ -12,6 +12,7 @@
     "./server/utils/reportPaymentAmounts": "./server/utils/reportPaymentAmounts.ts",
     "./server/utils/giftPaymentProxy": "./server/utils/giftPaymentProxy.ts",
     "./server/utils/giftPaymentAmount": "./server/utils/giftPaymentAmount.ts",
+    "./server/utils/weeklyGiftLimit": "./server/utils/weeklyGiftLimit.ts",
     "./server/utils/jwt": "./server/utils/jwt.ts",
     "./server/utils/envCheck": "./server/utils/envCheck.ts",
     "./server/utils/logger": "./server/utils/logger.ts"

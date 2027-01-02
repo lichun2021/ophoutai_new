@@ -58,7 +58,12 @@ export const getServers = async (evt: H3Event) => {
     const activeServers = await listActive();
     const data = activeServers
       .filter(s => s && s.name && s.bname)
-      .map(s => ({ name: s.name, bname: s.bname, server_id: s.server_id ?? null }));
+      .map(s => ({
+        name: s.name,
+        bname: s.bname,
+        server_id: s.server_id ?? null,
+        count_online: s.count_online ?? null
+      }));
     return { success: true, data, message: '获取服务器列表成功' };
   } catch (error: any) {
     console.error('[GM] 获取服务器列表失败:', error);
@@ -1134,7 +1139,8 @@ const resolveMainBatchRewardRows = async (rawRows: any[]): Promise<ResolvedMainR
       identifier: String(s.bname),
       name: s.name,
       bname: s.bname,
-      server_id: s.server_id ?? null
+      server_id: s.server_id ?? null,
+      count_online: s.count_online ?? null
     }));
 
   const itemConfig = getItemConfig();

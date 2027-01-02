@@ -770,7 +770,7 @@ interface Player {
 // 服务器列表
 const selectedServer = ref('');
 const serverOptions = ref<{ label: string; value: string }[]>([]);
-const rawServers = ref<Array<{ name: string; bname: string; server_id?: number | null }>>([]);
+const rawServers = ref<Array<{ name: string; bname: string; server_id?: number | null; count_online?: number | null }>>([]);
 const loadingServers = ref(false);
 const showExcelRewardModal = ref(false);
 const excelRewardServers = computed(() =>
@@ -778,7 +778,8 @@ const excelRewardServers = computed(() =>
     identifier: s.bname,
     name: s.name,
     bname: s.bname,
-    server_id: s.server_id ?? null
+    server_id: s.server_id ?? null,
+    count_online: s.count_online ?? null
   }))
 );
 
@@ -1172,7 +1173,7 @@ const loadServers = async () => {
   loadingServers.value = true;
   try {
     const { data } = await $fetch('/api/gm/servers');
-    const list = (data as Array<{ name: string; bname: string; server_id?: number | null }>) || [];
+    const list = (data as Array<{ name: string; bname: string; server_id?: number | null; count_online?: number | null }>) || [];
     rawServers.value = list;
     serverOptions.value = list.map(s => ({
       label: s.name,

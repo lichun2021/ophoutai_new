@@ -504,6 +504,7 @@ const packageTypeOptions = [
   { label: '累计消费', value: 'cumulative' },
   { label: '限时礼包', value: 'limited' },
   { label: '限期礼包', value: 'scheduled' },
+  { label: '时间礼包', value: 'weekly_limited' },
   { label: '今天充值奖励', value: 'today_recharge_reward' }
 ]
 
@@ -555,6 +556,7 @@ const getGiftTypeText = (type) => {
     'cumulative': '累计消费',
     'limited': '限时',
     'scheduled': '限期',
+    'weekly_limited': '时间礼包',
     'today_recharge_reward': '今天充值奖励',
     'purchased': '购买',
     'unknown': '未知'
@@ -572,6 +574,7 @@ const getGiftTypeColor = (type) => {
     'cumulative': 'purple',
     'limited': 'red',
     'scheduled': 'pink',
+    'weekly_limited': 'indigo',
     'today_recharge_reward': 'amber',
     'purchased': 'blue',
     'unknown': 'gray'

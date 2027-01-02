@@ -44,6 +44,7 @@ export const GIFT_PACKAGE_CATEGORIES = [
   { label: '累计消费', value: 'cumulative' },
   { label: '限时礼包', value: 'limited' },
   { label: '限期礼包', value: 'scheduled' },
+  { label: '时间礼包', value: 'weekly_limited' },
   { label: '今天充值奖励', value: 'today_recharge_reward' }
 ] as const;
 
@@ -69,6 +70,13 @@ const CATEGORY_ALIAS_MAP: Record<string, string> = {
   scheduled: 'scheduled',
   '限期': 'scheduled',
   '限期礼包': 'scheduled',
+  weekly_limited: 'weekly_limited',
+  time_limited: 'weekly_limited',
+  '时间礼包': 'weekly_limited',
+  '时间限制': 'weekly_limited',
+  '时间限制礼包': 'weekly_limited',
+  '周限购': 'weekly_limited',
+  '周限购礼包': 'weekly_limited',
   today_recharge_reward: 'today_recharge_reward',
   '今天充值奖励': 'today_recharge_reward',
   '今日充值奖励': 'today_recharge_reward',
@@ -380,6 +388,8 @@ export function validateSingleGiftPackageInput(
   }
   if (!Number.isFinite(pkg.max_per_user) || pkg.max_per_user < 0) {
     errors.push('每用户限购必须为非负整数');
+  } else if (pkg.category === 'weekly_limited' && (!Number.isInteger(pkg.max_per_user) || pkg.max_per_user <= 0)) {
+    errors.push('时间礼包（周限购）的每用户每周限购份数必须为大于0的整数');
   }
 
   if (pkg.category === 'limited') {
@@ -575,9 +585,9 @@ export function buildTemplateWorkbookData(sampleItemIds?: Array<number | string>
     [
       '分类*',
       '必填',
-      '支持填中文名或代码：通用礼包(general)、英雄超武(hero_super_weapon)、每日必买(daily_recharge)、每日消费(daily)、累计消费(cumulative)、限时礼包(limited)、限期礼包(scheduled)、今天充值奖励(today_recharge_reward)'
+      '支持填中文名或代码：通用礼包(general)、英雄超武(hero_super_weapon)、每日必买(daily_recharge)、每日消费(daily)、累计消费(cumulative)、限时礼包(limited)、限期礼包(scheduled)、时间礼包(weekly_limited，每周一00:00北京时间刷新限购)、今天充值奖励(today_recharge_reward)'
     ],
-    ['平台币价格', '非福利类必填', '普通商城礼包必填且>0；分类为“今天充值奖励”时可填0'],
+    ['平台币价格', '非福利类必填', '普通商城礼包与时间礼包必填且>0；分类为“今天充值奖励”时可填0'],
     ['现金价格(档位门槛)', '今天充值奖励必填', '分类为“今天充值奖励”时表示档位门槛（单位：元，按账号今日实际现金消费总额达标领取），例如填500表示今日现金满500元可领'],
     ['礼包物品*', '必填', '格式为 物品ID*数量，多个物品用英文分号 ; 分隔，例如 10001*10;10002*5（每个礼包1~10个物品，ID须存在于“物品配置”）'],
     ['描述', '选填', '礼包简介'],
@@ -585,7 +595,7 @@ export function buildTemplateWorkbookData(sampleItemIds?: Array<number | string>
     ['是否启用', '选填', '填 是/否（或 1/0），默认 是'],
     ['是否限量', '选填', '填 是/否（或 1/0），默认 否'],
     ['总数量', '选填', '限量总库存，默认0'],
-    ['每用户限购', '选填', '0表示不限购'],
+    ['每用户限购', '时间礼包必填', '普通礼包填0表示不限购；时间礼包(weekly_limited)必填>=1，表示每周限购份数（每周一00:00北京时间自动刷新）'],
     ['限时开始时间 / 结束时间', '选填', '仅限时礼包有效，格式 YYYY-MM-DD HH:mm:ss 或 YYYY-MM-DD'],
     ['每周生效日', '选填', '仅限期礼包有效，填 1~7 或 周一~周日'],
     ['图片URL', '选填', '可留空，后续可在编辑页面选择图片']
