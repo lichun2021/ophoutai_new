@@ -1457,7 +1457,10 @@ export const sendBatchRewards = async (evt: H3Event) => {
           message: '发放成功'
         });
       } catch (err: any) {
-        const errMsg = err?.message || 'IDIP发放失败';
+        const rawErrMsg = err?.message || 'IDIP发放失败';
+        const errMsg = /超时|timeout|abort/i.test(rawErrMsg)
+          ? `${rawErrMsg}（可能该行包含游戏服不存在或未生效的道具ID，或游戏服接口无响应；重试前请先核对游戏内邮件并排查道具ID）`
+          : rawErrMsg;
         try {
           await insertGmOperationLog({
             op_type: 'send_items',

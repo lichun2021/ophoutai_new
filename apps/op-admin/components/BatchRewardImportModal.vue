@@ -124,18 +124,21 @@
           :title="bannerError"
         />
 
-        <!-- 发放进度条 -->
-        <div v-if="sending || sendFinished" class="p-4 rounded-lg border space-y-2" :class="progressBoxClass">
+        <!-- 发放进度条与失败重发汇总 -->
+        <div v-if="sending || hasAttemptedSend" class="p-4 rounded-lg border space-y-2" :class="progressBoxClass">
           <div class="flex flex-wrap items-center justify-between gap-2 text-sm">
             <span class="font-semibold">
               {{ sending ? '正在批量发放奖励，请勿关闭页面...' : '批量发放已结束' }}
             </span>
             <span>
-              已完成 {{ progress.done }} / {{ progress.total }} 条 ·
-              成功 <b class="text-emerald-700">{{ progress.success }}</b> ·
-              失败 <b class="text-red-600">{{ progress.failed }}</b>
-              <template v-if="progress.unknown > 0">
-                · 未确认 <b class="text-amber-700">{{ progress.unknown }}</b>
+              本批 {{ progress.done }} / {{ progress.total }} 条 ·
+              总成功 <b class="text-emerald-700">{{ overallSummary.success }}</b> ·
+              失败 <b class="text-red-600">{{ overallSummary.failed }}</b>
+              <template v-if="overallSummary.unknown > 0">
+                · 未确认 <b class="text-amber-700">{{ overallSummary.unknown }}</b>
+              </template>
+              <template v-if="overallSummary.unissued > 0">
+                · 未发放 <b class="text-gray-600">{{ overallSummary.unissued }}</b>
               </template>
             </span>
           </div>
@@ -145,18 +148,37 @@
               :style="{ width: `${progressPercent}%` }"
             />
           </div>
-          <p v-if="progress.unknown > 0" class="text-xs text-amber-800">
-            ⚠ 存在结果未确认的记录，请先核对「操作日志」与游戏内邮件，切勿直接重复发放！
+          <p v-if="overallSummary.failed > 0" class="text-xs text-red-700 leading-relaxed">
+            ⚠ 存在 {{ overallSummary.failed }} 条发放失败。
+            <template v-if="hasTimeoutFailure">
+              若同一行重复发放仍报「IDIP 4283 请求超时」，大概率是该行包含<strong>游戏服中不存在或未配置的道具ID</strong>（导致游戏服处理异常无响应），请先核对游戏内邮件是否已到账，再排查或拆分问题道具ID后重试。
+            </template>
+            <template v-else>
+              可直接勾选失败项点击「重新发送失败项」重试，或导出失败行修正道具配置后重新上传。
+            </template>
+          </p>
+          <p v-if="overallSummary.unknown > 0" class="text-xs text-amber-800">
+            ⚠ 存在结果未确认的记录，请先核对「GM操作日志」与游戏内邮件，切勿直接重复发放！
           </p>
           <p v-if="auditWarning" class="text-xs text-amber-800">
             ⚠ 部分操作日志写入异常，请点击下方「导出全部结果」人工留存本次发放记录。
           </p>
-          <div v-if="sendFinished" class="flex flex-wrap gap-2 pt-1">
+          <div v-if="!sending && hasAttemptedSend" class="flex flex-wrap gap-2 pt-1">
+            <UButton
+              v-if="failedSelectableRows.length > 0"
+              size="xs"
+              color="red"
+              variant="solid"
+              icon="i-heroicons-arrow-path"
+              @click="retryFailedRows"
+            >
+              重新发送失败项 ({{ selectedFailedRows.length > 0 ? `已选 ${selectedFailedRows.length}` : failedSelectableRows.length }} 条)
+            </UButton>
             <UButton size="xs" color="blue" variant="soft" icon="i-heroicons-arrow-down-tray" @click="exportResults(false)">
               导出全部结果 (.xlsx)
             </UButton>
             <UButton
-              v-if="progress.failed + progress.unknown > 0"
+              v-if="overallSummary.failed + overallSummary.unknown > 0"
               size="xs"
               color="amber"
               variant="soft"
@@ -175,13 +197,55 @@
               <span class="text-gray-700">共解析 <strong>{{ rows.length }}</strong> 条</span>
               <UBadge color="green" variant="subtle">通过 {{ validCount }} 条</UBadge>
               <UBadge v-if="errorCount > 0" color="red" variant="subtle">异常 {{ errorCount }} 条</UBadge>
+              <UBadge color="primary" variant="subtle">已勾选 {{ selectedSendableRows.length }} 条</UBadge>
               <UBadge v-if="validating" color="blue" variant="subtle">正在核验游戏角色...</UBadge>
             </div>
-            <span v-if="errorCount > 0" class="text-xs text-red-600">
-              请先修正表格中的异常行后重新上传（异常行清零后才允许发放）
+            <div class="flex flex-wrap items-center gap-1.5 text-xs">
+              <UButton
+                v-if="selectableRows.length > 0"
+                size="2xs"
+                color="gray"
+                variant="soft"
+                :disabled="sending || validating"
+                @click="selectAllSendable"
+              >
+                全选可发 ({{ selectableRows.length }})
+              </UButton>
+              <UButton
+                v-if="failedSelectableRows.length > 0"
+                size="2xs"
+                color="red"
+                variant="soft"
+                :disabled="sending || validating"
+                @click="selectOnlyFailed"
+              >
+                仅选失败 ({{ failedSelectableRows.length }})
+              </UButton>
+              <UButton
+                v-if="selectedSendableRows.length > 0"
+                size="2xs"
+                color="gray"
+                variant="ghost"
+                :disabled="sending || validating"
+                @click="clearSelection"
+              >
+                取消全选
+              </UButton>
+            </div>
+          </div>
+
+          <div class="text-xs text-gray-500">
+            <span v-if="errorCount > 0 && selectedSendableRows.length > 0" class="text-amber-700">
+              已自动排除 {{ errorCount }} 条校验异常行；你可以自由勾选左侧复选框，仅发放已选中的 {{ selectedSendableRows.length }} 条记录。
             </span>
-            <span v-else-if="!sendFinished && !sending && rows.length > 0" class="text-xs text-emerald-700">
-              全部 {{ validCount }} 条校验通过，核对无误后点击下方“确认批量发放”
+            <span v-else-if="errorCount > 0" class="text-red-600">
+              当前没有可发放的有效勾选行，请修正异常行后重新上传。
+            </span>
+            <span v-else-if="!hasAttemptedSend && !sending && rows.length > 0" class="text-emerald-700">
+              可勾选左侧复选框选择需要发放的礼包行，核对无误后点击下方“确认批量发放”。
+            </span>
+            <span v-else-if="hasAttemptedSend && !sending" class="text-gray-600">
+              已发放成功的行已自动锁定防重复；可勾选失败行或此前未勾选的行进行补发。
             </span>
           </div>
 
@@ -189,13 +253,24 @@
             <table class="min-w-full divide-y divide-gray-200 text-xs">
               <thead class="bg-gray-100 sticky top-0 z-10">
                 <tr>
+                  <th class="px-3 py-2 text-center font-medium text-gray-600 w-10">
+                    <input
+                      type="checkbox"
+                      class="rounded border-gray-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
+                      :checked="allSelectableChecked"
+                      :indeterminate.prop="someSelectableChecked && !allSelectableChecked"
+                      :disabled="sending || validating || selectableRows.length === 0"
+                      title="全选 / 取消全选可发放行"
+                      @change="toggleSelectAll"
+                    />
+                  </th>
                   <th class="px-3 py-2 text-left font-medium text-gray-600 whitespace-nowrap">行号</th>
                   <th class="px-3 py-2 text-left font-medium text-gray-600 whitespace-nowrap">区服</th>
                   <th class="px-3 py-2 text-left font-medium text-gray-600 whitespace-nowrap">收件角色</th>
                   <th class="px-3 py-2 text-left font-medium text-gray-600">发放道具</th>
                   <th class="px-3 py-2 text-left font-medium text-gray-600">邮件标题</th>
                   <th class="px-3 py-2 text-left font-medium text-gray-600 whitespace-nowrap">
-                    {{ sending || sendFinished ? '发放结果' : '校验结果' }}
+                    {{ sending || hasAttemptedSend ? '发放结果' : '校验结果' }}
                   </th>
                 </tr>
               </thead>
@@ -205,14 +280,24 @@
                   :key="row.rowNumber"
                   :class="rowHighlightClass(row)"
                 >
-                  <td class="px-3 py-2 text-gray-500 whitespace-nowrap">第{{ row.rowNumber }}行</td>
-                  <td class="px-3 py-2 text-gray-800 whitespace-nowrap">
+                  <td class="px-3 py-2 text-center align-top">
+                    <input
+                      type="checkbox"
+                      class="mt-0.5 rounded border-gray-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
+                      :checked="row.selected"
+                      :disabled="sending || validating || !isRowSelectable(row)"
+                      :title="getCheckboxTitle(row)"
+                      @change="toggleRowSelected(row)"
+                    />
+                  </td>
+                  <td class="px-3 py-2 text-gray-500 whitespace-nowrap align-top">第{{ row.rowNumber }}行</td>
+                  <td class="px-3 py-2 text-gray-800 whitespace-nowrap align-top">
                     <div>{{ row.resolvedServerName || row.data.serverName || '-' }}</div>
                     <div v-if="row.data.serverIdentifier" class="text-[11px] text-gray-400 font-mono">
                       {{ row.data.serverIdentifier }}
                     </div>
                   </td>
-                  <td class="px-3 py-2 whitespace-nowrap">
+                  <td class="px-3 py-2 whitespace-nowrap align-top">
                     <div v-if="row.resolvedPlayerName" class="font-medium text-gray-900">
                       {{ row.resolvedPlayerName }}
                     </div>
@@ -220,28 +305,44 @@
                       {{ row.resolvedTargetId || row.data.targetInput || '-' }}
                     </div>
                   </td>
-                  <td class="px-3 py-2 max-w-xs">
+                  <td class="px-3 py-2 max-w-xs align-top">
                     <div class="break-words text-gray-800">{{ formatRowItems(row.data.items) }}</div>
                   </td>
-                  <td class="px-3 py-2 max-w-[160px] truncate text-gray-700" :title="row.data.title">
+                  <td class="px-3 py-2 max-w-[160px] truncate text-gray-700 align-top" :title="row.data.title">
                     {{ row.data.title || '-' }}
                   </td>
-                  <td class="px-3 py-2 min-w-[140px]">
-                    <template v-if="sending || sendFinished">
+                  <td class="px-3 py-2 min-w-[190px] max-w-[260px] align-top">
+                    <template v-if="sending || hasAttemptedSend">
                       <UBadge v-if="row.sendStatus === 'success'" color="green" size="xs">发放成功</UBadge>
                       <UBadge v-else-if="row.sendStatus === 'sending'" color="blue" size="xs">发送中...</UBadge>
                       <UBadge v-else-if="row.sendStatus === 'pending'" color="gray" size="xs">排队中</UBadge>
-                      <div v-else-if="row.sendStatus === 'unknown'" class="text-amber-700">
-                        <UBadge color="amber" size="xs" class="mb-0.5">结果未确认</UBadge>
-                        <div>{{ row.sendMessage }}</div>
+                      <div v-else-if="row.sendStatus === 'unknown'" class="text-amber-700 space-y-0.5">
+                        <UBadge color="amber" size="xs">结果未确认</UBadge>
+                        <div class="break-words leading-snug">{{ row.sendMessage }}</div>
                       </div>
-                      <div v-else class="text-red-600">
-                        <UBadge color="red" size="xs" class="mb-0.5">发放失败</UBadge>
-                        <div>{{ row.sendMessage }}</div>
+                      <div v-else-if="row.sendStatus === 'failed'" class="text-red-600 space-y-1">
+                        <div class="flex items-center gap-1 flex-wrap">
+                          <UBadge color="red" size="xs">发放失败</UBadge>
+                          <UBadge v-if="(row.failCount || 0) >= 2" color="amber" variant="subtle" size="xs">
+                            已连续失败 {{ row.failCount }} 次
+                          </UBadge>
+                        </div>
+                        <div class="break-words leading-snug">{{ row.sendMessage }}</div>
+                        <div
+                          v-if="(row.failCount || 0) >= 2"
+                          class="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-1.5 py-1 leading-snug"
+                        >
+                          多次失败通常为道具ID在游戏服不存在或未生效，建议先核对/拆分道具后再补发。
+                        </div>
                       </div>
+                      <div v-else-if="row.errors.length > 0" class="text-red-600 space-y-0.5">
+                        <div v-for="(err, idx) in row.errors" :key="idx">{{ err }}</div>
+                      </div>
+                      <UBadge v-else color="gray" variant="subtle" size="xs">未勾选跳过</UBadge>
                     </template>
                     <template v-else>
-                      <UBadge v-if="row.errors.length === 0 && row.validated" color="green" size="xs">校验通过</UBadge>
+                      <UBadge v-if="row.errors.length === 0 && row.validated && row.selected" color="green" size="xs">校验通过</UBadge>
+                      <UBadge v-else-if="row.errors.length === 0 && row.validated && !row.selected" color="gray" variant="subtle" size="xs">暂不发放</UBadge>
                       <UBadge v-else-if="row.errors.length === 0" color="gray" size="xs">待核验</UBadge>
                       <div v-else class="text-red-600 space-y-0.5">
                         <div v-for="(err, idx) in row.errors" :key="idx">{{ err }}</div>
@@ -262,16 +363,25 @@
           </div>
           <div class="flex items-center gap-2">
             <UButton color="gray" variant="ghost" :disabled="sending" @click="closeModal">
-              {{ sendFinished ? '关闭' : '取消' }}
+              {{ hasAttemptedSend ? '关闭' : '取消' }}
             </UButton>
             <UButton
+              v-if="hasAttemptedSend && failedSelectableRows.length > 0 && !sending"
+              color="amber"
+              icon="i-heroicons-arrow-path"
+              @click="retryFailedRows"
+            >
+              重新发送失败项 ({{ selectedFailedRows.length > 0 ? selectedFailedRows.length : failedSelectableRows.length }} 条)
+            </UButton>
+            <UButton
+              v-if="showPrimarySubmitButton"
               color="emerald"
               icon="i-heroicons-paper-airplane"
               :loading="sending"
               :disabled="!canSubmit"
               @click="confirmAndSend"
             >
-              {{ sendFinished ? '本次表格已发放（如需重发请重新选表）' : `确认批量发放 (${validCount} 条)` }}
+              {{ primarySubmitLabel }}
             </UButton>
           </div>
         </div>
@@ -295,8 +405,10 @@ import {
 } from '~/utils/batchRewardSpreadsheet';
 
 interface ModalRow extends ParsedBatchRewardRow {
+  selected: boolean;
   sendStatus?: 'pending' | 'sending' | 'success' | 'failed' | 'unknown';
   sendMessage?: string;
+  failCount?: number;
 }
 
 const props = withDefaults(
@@ -327,7 +439,7 @@ const fileName = ref('');
 const parsing = ref(false);
 const validating = ref(false);
 const sending = ref(false);
-const sendFinished = ref(false);
+const hasAttemptedSend = ref(false);
 const auditWarning = ref(false);
 const bannerError = ref('');
 
@@ -362,18 +474,81 @@ const localItemNameMap = computed(() => {
   return map;
 });
 
+// 单行是否可被勾选发送：必须校验通过，且尚未发放成功，也不处于结果未确认状态
+const isRowSelectable = (row: ModalRow) =>
+  row.errors.length === 0 &&
+  row.validated === true &&
+  row.sendStatus !== 'success' &&
+  row.sendStatus !== 'unknown';
+
+const getCheckboxTitle = (row: ModalRow) => {
+  if (row.sendStatus === 'success') return '该行已发放成功，已锁定防止重复发放';
+  if (row.sendStatus === 'unknown') return '结果未确认，请先核对游戏内邮件与GM日志';
+  if (row.errors.length > 0) return '该行校验未通过，不可勾选发放';
+  if (!row.validated) return '等待角色核验完成';
+  return row.selected ? '取消勾选（暂不发放）' : '勾选此行参与发放';
+};
+
 const validCount = computed(() => rows.value.filter(r => r.errors.length === 0 && r.validated).length);
 const errorCount = computed(() => rows.value.filter(r => r.errors.length > 0).length);
+const selectableRows = computed(() => rows.value.filter(isRowSelectable));
+const selectedSendableRows = computed(() => rows.value.filter(r => r.selected && isRowSelectable(r)));
+const failedSelectableRows = computed(() => rows.value.filter(r => r.sendStatus === 'failed' && isRowSelectable(r)));
+const selectedFailedRows = computed(() => failedSelectableRows.value.filter(r => r.selected));
+
+const allSelectableChecked = computed(
+  () => selectableRows.value.length > 0 && selectedSendableRows.value.length === selectableRows.value.length
+);
+const someSelectableChecked = computed(() => selectedSendableRows.value.length > 0);
+
+const overallSummary = computed(() => {
+  let success = 0;
+  let failed = 0;
+  let unknown = 0;
+  let unissued = 0;
+  for (const r of rows.value) {
+    if (r.sendStatus === 'success') success++;
+    else if (r.sendStatus === 'failed') failed++;
+    else if (r.sendStatus === 'unknown') unknown++;
+    else if (r.errors.length === 0 && r.validated) unissued++;
+  }
+  return { success, failed, unknown, unissued };
+});
+
+const hasTimeoutFailure = computed(() =>
+  rows.value.some(r => r.sendStatus === 'failed' && /超时|timeout/i.test(String(r.sendMessage || '')))
+);
+
 const canSubmit = computed(
   () =>
     !parsing.value &&
     !validating.value &&
     !sending.value &&
-    !sendFinished.value &&
-    rows.value.length > 0 &&
-    errorCount.value === 0 &&
-    validCount.value === rows.value.length
+    selectedSendableRows.value.length > 0
 );
+
+const hasNonFailedSelectedRows = computed(() =>
+  selectedSendableRows.value.some(r => r.sendStatus !== 'failed')
+);
+
+const showPrimarySubmitButton = computed(() => {
+  if (sending.value) return true;
+  if (!hasAttemptedSend.value) return true;
+  return hasNonFailedSelectedRows.value || failedSelectableRows.value.length === 0;
+});
+
+const primarySubmitLabel = computed(() => {
+  if (!hasAttemptedSend.value) {
+    return `确认批量发放 (${selectedSendableRows.value.length} 条)`;
+  }
+  if (selectedSendableRows.value.length > 0) {
+    return `补发已勾选 (${selectedSendableRows.value.length} 条)`;
+  }
+  if (selectableRows.value.length > 0) {
+    return '请勾选需补发的礼包行';
+  }
+  return '本次表格已全部发放';
+});
 
 const progressPercent = computed(() => {
   if (!progress.total) return 0;
@@ -382,18 +557,55 @@ const progressPercent = computed(() => {
 
 const progressBoxClass = computed(() => {
   if (sending.value) return 'bg-blue-50 border-blue-200 text-blue-900';
-  if (progress.failed > 0 || progress.unknown > 0) return 'bg-amber-50 border-amber-200 text-amber-900';
+  if (overallSummary.value.failed > 0 || overallSummary.value.unknown > 0) {
+    return 'bg-amber-50 border-amber-200 text-amber-900';
+  }
   return 'bg-emerald-50 border-emerald-200 text-emerald-900';
 });
 
 const rowHighlightClass = (row: ModalRow) => {
-  if (sending.value || sendFinished.value) {
+  if (sending.value || hasAttemptedSend.value) {
     if (row.sendStatus === 'failed') return 'bg-red-50';
     if (row.sendStatus === 'unknown') return 'bg-amber-50';
     if (row.sendStatus === 'success') return 'bg-emerald-50/40';
-    return '';
+    if (!row.selected && row.errors.length === 0) return 'opacity-65 bg-gray-50/60';
+    return row.errors.length > 0 ? 'bg-red-50/60' : '';
   }
-  return row.errors.length > 0 ? 'bg-red-50' : '';
+  if (row.errors.length > 0) return 'bg-red-50';
+  if (!row.selected) return 'opacity-60 bg-gray-50/70';
+  return '';
+};
+
+const toggleRowSelected = (row: ModalRow) => {
+  if (!isRowSelectable(row)) return;
+  row.selected = !row.selected;
+};
+
+const toggleSelectAll = (event: Event) => {
+  const checked = (event.target as HTMLInputElement).checked;
+  for (const row of rows.value) {
+    if (isRowSelectable(row)) {
+      row.selected = checked;
+    }
+  }
+};
+
+const selectAllSendable = () => {
+  for (const row of rows.value) {
+    row.selected = isRowSelectable(row);
+  }
+};
+
+const selectOnlyFailed = () => {
+  for (const row of rows.value) {
+    row.selected = row.sendStatus === 'failed' && isRowSelectable(row);
+  }
+};
+
+const clearSelection = () => {
+  for (const row of rows.value) {
+    row.selected = false;
+  }
 };
 
 const formatRowItems = (items: BatchRewardItem[]) => {
@@ -412,7 +624,7 @@ const resetState = () => {
   rows.value = [];
   serverItemNames.value = {};
   bannerError.value = '';
-  sendFinished.value = false;
+  hasAttemptedSend.value = false;
   auditWarning.value = false;
   Object.assign(progress, { total: 0, done: 0, success: 0, failed: 0, unknown: 0 });
   if (fileInputRef.value) {
@@ -558,7 +770,12 @@ const handleFileChange = async (event: Event) => {
       return;
     }
 
-    rows.value = parsed.rows.map(r => ({ ...r, validated: false }));
+    rows.value = parsed.rows.map(r => ({
+      ...r,
+      validated: false,
+      selected: false,
+      failCount: 0
+    }));
 
     // 自动调用后端只读校验接口核验每个角色与物品库
     const rowsToValidate = rows.value
@@ -608,10 +825,12 @@ const handleFileChange = async (event: Event) => {
               if (!mergedErrors.includes(msg)) mergedErrors.push(msg);
             }
           }
+          const isValid = check.valid === true && mergedErrors.length === 0;
           return {
             ...row,
             errors: mergedErrors,
-            validated: check.valid === true && mergedErrors.length === 0,
+            validated: isValid,
+            selected: isValid, // 校验通过默认勾选，运营可按需取消个别礼包
             resolvedPlayerName: check.resolvedPlayerName || row.resolvedPlayerName,
             resolvedTargetId: check.resolvedTargetId || row.resolvedTargetId,
             resolvedOpenId: check.resolvedOpenId || row.resolvedOpenId,
@@ -640,42 +859,63 @@ const handleFileChange = async (event: Event) => {
   }
 };
 
-const confirmAndSend = async () => {
-  if (!canSubmit.value) return;
+const executeSendForRows = async (
+  targetRows: ModalRow[],
+  options: { isRetry?: boolean; syncSelectionToTargets?: boolean } = {}
+) => {
+  const { isRetry = false, syncSelectionToTargets = false } = options;
+  if (sending.value || targetRows.length === 0) return;
 
-  const uniqueServers = new Set(rows.value.map(r => r.data.serverIdentifier));
+  const uniqueServers = new Set(targetRows.map(r => r.data.serverIdentifier));
   const uniqueTargets = new Set(
-    rows.value.map(r => `${r.data.serverIdentifier}::${r.resolvedTargetId || r.data.targetInput}`)
+    targetRows.map(r => `${r.data.serverIdentifier}::${r.resolvedTargetId || r.data.targetInput}`)
   );
-  const confirmed = confirm(
-    `即将批量发放 ${rows.value.length} 封奖励邮件（涉及 ${uniqueServers.size} 个区服、${uniqueTargets.size} 名角色），发送后不可撤回，确认立即发放吗？`
+
+  const hasRetryTimeout = targetRows.some(
+    r => r.sendStatus === 'failed' && /超时|timeout/i.test(String(r.sendMessage || ''))
   );
-  if (!confirmed) return;
+  const confirmText = isRetry
+    ? `即将重新发送 ${targetRows.length} 封失败的奖励邮件（涉及 ${uniqueServers.size} 个区服、${uniqueTargets.size} 名角色）。${
+        hasRetryTimeout
+          ? '\n\n⚠️ 注意：上次失败包含“IDIP 4283 请求超时”，通常是该行存在游戏服无效道具ID或接口无响应，请确认玩家游戏内邮箱未收到后再重试！'
+          : ''
+      }\n\n确认立即重发吗？`
+    : `即将批量发放已勾选的 ${targetRows.length} 封奖励邮件（涉及 ${uniqueServers.size} 个区服、${uniqueTargets.size} 名角色），发送后不可撤回，确认立即发放吗？`;
+
+  if (!confirm(confirmText)) return;
+
+  if (syncSelectionToTargets) {
+    for (const r of rows.value) {
+      if (isRowSelectable(r)) {
+        r.selected = targetRows.includes(r);
+      }
+    }
+  }
 
   sending.value = true;
-  sendFinished.value = false;
   auditWarning.value = false;
   bannerError.value = '';
   Object.assign(progress, {
-    total: rows.value.length,
+    total: targetRows.length,
     done: 0,
     success: 0,
     failed: 0,
     unknown: 0
   });
 
-  rows.value = rows.value.map(r => ({ ...r, sendStatus: 'pending', sendMessage: '' }));
+  for (const row of targetRows) {
+    row.sendStatus = 'pending';
+    row.sendMessage = '';
+  }
 
   try {
-    for (let start = 0; start < rows.value.length; start += BATCH_REWARD_SEND_CHUNK_SIZE) {
-      const end = Math.min(start + BATCH_REWARD_SEND_CHUNK_SIZE, rows.value.length);
-      const chunkIndices: number[] = [];
+    for (let start = 0; start < targetRows.length; start += BATCH_REWARD_SEND_CHUNK_SIZE) {
+      const end = Math.min(start + BATCH_REWARD_SEND_CHUNK_SIZE, targetRows.length);
+      const chunkRows = targetRows.slice(start, end);
       const payloadRows: any[] = [];
 
-      for (let i = start; i < end; i++) {
-        chunkIndices.push(i);
-        rows.value[i].sendStatus = 'sending';
-        const r = rows.value[i];
+      for (const r of chunkRows) {
+        r.sendStatus = 'sending';
         payloadRows.push({
           rowNumber: r.rowNumber,
           serverIdentifier: r.data.serverIdentifier,
@@ -711,40 +951,45 @@ const confirmAndSend = async () => {
           resultMap.set(Number(item.rowNumber), item);
         }
 
-        for (const i of chunkIndices) {
-          const row = rows.value[i];
+        for (const row of chunkRows) {
           const matched = resultMap.get(row.rowNumber);
           if (!matched) {
             row.sendStatus = 'unknown';
             row.sendMessage = res?.message || '此行发放结果未确认，请先核对操作日志与游戏内邮件';
+            row.selected = false;
             progress.unknown++;
           } else if (matched.status === 'unknown') {
             row.sendStatus = 'unknown';
             row.sendMessage = matched.message || '发送结果未确认，请核对游戏内邮件，勿直接重试';
+            row.selected = false;
             progress.unknown++;
           } else if (matched.success) {
             row.sendStatus = 'success';
             row.sendMessage = matched.message || '发放成功';
+            row.selected = false; // 成功后取消勾选并锁定，防止误重发
             progress.success++;
           } else {
             row.sendStatus = 'failed';
             row.sendMessage = matched.message || '发放失败';
+            row.failCount = (row.failCount || 0) + 1;
+            row.selected = true; // 失败行保持勾选，方便一键重发
             progress.failed++;
           }
           progress.done++;
         }
       } catch (chunkErr: any) {
         const errMsg = chunkErr?.data?.message || chunkErr?.message || '请求中断，发送结果未确认，请先核对操作日志';
-        for (const i of chunkIndices) {
-          rows.value[i].sendStatus = 'unknown';
-          rows.value[i].sendMessage = errMsg;
+        for (const row of chunkRows) {
+          row.sendStatus = 'unknown';
+          row.sendMessage = errMsg;
+          row.selected = false;
           progress.unknown++;
           progress.done++;
         }
       }
     }
 
-    sendFinished.value = true;
+    hasAttemptedSend.value = true;
     emit('completed', {
       total: progress.total,
       success: progress.success,
@@ -754,20 +999,40 @@ const confirmAndSend = async () => {
 
     if (progress.failed === 0 && progress.unknown === 0) {
       toast.add({
-        title: '批量发奖全部完成',
-        description: `已成功发放 ${progress.success} 封奖励邮件`,
+        title: isRetry ? '失败项重发全部完成' : '批量发奖全部完成',
+        description: `本批成功发放 ${progress.success} 封奖励邮件`,
         color: 'green'
       });
     } else {
+      const hasRepeatedTimeout = targetRows.some(
+        r => r.sendStatus === 'failed' && (r.failCount || 0) >= 2
+      );
       toast.add({
-        title: '批量发奖结束（存在异常）',
-        description: `成功 ${progress.success}，失败 ${progress.failed}${progress.unknown > 0 ? `，未确认 ${progress.unknown}` : ''}`,
+        title: isRetry ? '失败项重发结束（仍有失败）' : '批量发奖结束（存在失败项）',
+        description: hasRepeatedTimeout
+          ? `成功 ${progress.success}，失败 ${progress.failed}。同一行多次失败通常为游戏服缺少对应道具ID，请核对并拆分道具。`
+          : `成功 ${progress.success}，失败 ${progress.failed}${progress.unknown > 0 ? `，未确认 ${progress.unknown}` : ''}，可点击「重新发送失败项」重试`,
         color: 'amber'
       });
     }
   } finally {
     sending.value = false;
   }
+};
+
+const confirmAndSend = async () => {
+  if (!canSubmit.value) return;
+  const targets = selectedSendableRows.value;
+  const isPureRetry = targets.length > 0 && targets.every(r => r.sendStatus === 'failed');
+  await executeSendForRows(targets, { isRetry: isPureRetry });
+};
+
+const retryFailedRows = async () => {
+  if (sending.value) return;
+  const targets =
+    selectedFailedRows.value.length > 0 ? selectedFailedRows.value : failedSelectableRows.value;
+  if (targets.length === 0) return;
+  await executeSendForRows(targets, { isRetry: true, syncSelectionToTargets: true });
 };
 
 const exportResults = async (onlyFailed: boolean) => {
@@ -786,8 +1051,10 @@ const exportResults = async (onlyFailed: boolean) => {
         title: r.data.title,
         content: r.data.content,
         platform: r.data.platform,
-        sendStatus: r.sendStatus,
-        sendMessage: r.sendMessage
+        sendStatus: r.sendStatus || (r.errors.length > 0 ? 'invalid' : 'skipped'),
+        sendMessage:
+          r.sendMessage ||
+          (r.errors.length > 0 ? r.errors.join('；') : r.sendStatus ? '' : '未勾选跳过')
       })),
       onlyFailed
     );

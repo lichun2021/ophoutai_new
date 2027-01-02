@@ -580,7 +580,7 @@ export function buildBatchRewardResultWorkbookData(
     title: string;
     content: string;
     platform?: string;
-    sendStatus?: 'pending' | 'sending' | 'success' | 'failed' | 'unknown';
+    sendStatus?: 'pending' | 'sending' | 'success' | 'failed' | 'unknown' | 'skipped' | 'invalid';
     sendMessage?: string;
   }>,
   onlyFailed = false
@@ -612,7 +612,9 @@ export function buildBatchRewardResultWorkbookData(
     sending: '发送中',
     success: '成功',
     failed: '失败',
-    unknown: '未确认(请核对邮件)'
+    unknown: '未确认(请核对邮件)',
+    skipped: '未勾选跳过',
+    invalid: '校验未通过'
   };
   const dataRows = filtered.map(r => [
     r.rowNumber,

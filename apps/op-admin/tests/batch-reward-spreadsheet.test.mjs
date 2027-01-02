@@ -182,3 +182,94 @@ test('merged servers sharing the same bname resolve cleanly while truly ambiguou
   assert.equal(ambiguous.server, null);
   assert.ok(ambiguous.error?.includes('匹配到多个区服'));
 });
+
+test('batch reward export distinguishes skipped and invalid rows cleanly', () => {
+  const allRows = buildBatchRewardResultWorkbookData(
+    'main',
+    [
+      {
+        rowNumber: 2,
+        serverName: 'S1',
+        serverIdentifier: 'game_10001',
+        targetInput: 'p1',
+        resolvedPlayerName: '角色1',
+        items: [{ i: 10001, a: 1 }],
+        itemsDisplay: '道具1(10001)×1',
+        title: '礼包1',
+        content: '内容',
+        sendStatus: 'success',
+        sendMessage: '发放成功'
+      },
+      {
+        rowNumber: 3,
+        serverName: 'S1',
+        serverIdentifier: 'game_10001',
+        targetInput: 'p1',
+        resolvedPlayerName: '角色1',
+        items: [{ i: 10002, a: 1 }],
+        itemsDisplay: '道具2(10002)×1',
+        title: '礼包2',
+        content: '内容',
+        sendStatus: 'skipped',
+        sendMessage: '未勾选跳过'
+      },
+      {
+        rowNumber: 4,
+        serverName: 'S1',
+        serverIdentifier: 'game_10001',
+        targetInput: 'p_bad',
+        items: [{ i: 99999, a: 1 }],
+        itemsDisplay: 'ID:99999×1',
+        title: '礼包3',
+        content: '内容',
+        sendStatus: 'invalid',
+        sendMessage: '未找到角色'
+      }
+    ],
+    false
+  );
+
+  assert.equal(allRows.length, 4);
+  assert.equal(allRows[1][6], '成功');
+  assert.equal(allRows[2][6], '未勾选跳过');
+  assert.equal(allRows[3][6], '校验未通过');
+  assert.equal(allRows[3][7], '未找到角色');
+});
+
+test('BatchRewardImportModal compiles cleanly and wires row selection, failed retry, and timeout item-ID reminders', async () => {
+  const modalPath = path.join(repoRoot, 'apps/op-admin/components/BatchRewardImportModal.vue');
+  const modalSource = fs.readFileSync(modalPath, 'utf8');
+  const gmCtrlSource = fs.readFileSync(
+    path.join(repoRoot, 'apps/op-admin/server/controller/gm.ts'),
+    'utf8'
+  );
+
+  const { parse, compileTemplate } = await import('../node_modules/@vue/compiler-sfc/dist/compiler-sfc.esm-browser.js').catch(
+    () => import('../node_modules/@vue/compiler-sfc/index.js')
+  );
+  const parsed = parse(modalSource, { filename: modalPath });
+  assert.equal(parsed.errors.length, 0, `SFC parse errors: ${parsed.errors.map(e => e.message).join('; ')}`);
+  const compiled = compileTemplate({
+    source: parsed.descriptor.template.content,
+    filename: modalPath,
+    id: 'batch-reward-import-modal'
+  });
+  assert.equal(compiled.errors.length, 0, `Template compile errors: ${compiled.errors.join('; ')}`);
+
+  // 行级勾选、全选/仅选失败与防重复锁定
+  assert.ok(modalSource.includes('toggleSelectAll'));
+  assert.ok(modalSource.includes('toggleRowSelected'));
+  assert.ok(modalSource.includes('selectAllSendable'));
+  assert.ok(modalSource.includes('selectOnlyFailed'));
+  assert.ok(modalSource.includes("row.sendStatus !== 'success'"));
+  assert.ok(modalSource.includes('未勾选跳过'));
+
+  // 失败项一键重发
+  assert.ok(modalSource.includes('retryFailedRows'));
+  assert.ok(modalSource.includes('重新发送失败项'));
+
+  // 超时与连续失败的道具ID排查提示（前后端联动）
+  assert.ok(modalSource.includes('游戏服中不存在或未配置的道具ID'));
+  assert.ok(modalSource.includes('已连续失败'));
+  assert.ok(gmCtrlSource.includes('可能该行包含游戏服不存在或未生效的道具ID'));
+});
